@@ -14,7 +14,7 @@ Web application for **Makerspace V2**, an integrated resource planning and opera
 
 ## Design System
 
-All visual, typography, color, frosted glass, accessibility, and anti-pattern guidelines are documented in [`DESIGN.md`](./DESIGN.md) (**Makerspace Studio**). Read `DESIGN.md` before building or modifying UI components.
+All visual, typography, color, frosted glass, accessibility, demo-state, and anti-pattern guidelines are documented in [`DESIGN.md`](./DESIGN.md) (**Makerspace Studio**). Read `DESIGN.md` before building or modifying UI components.
 
 ## Ownership
 
@@ -52,7 +52,7 @@ Run these commands inside `frontend/`:
 frontend/
 ├── .gitignore            # Ignores TypeScript incremental build cache (*.tsbuildinfo)
 ├── AGENTS.md             # Next.js 16 agent rules + Makerspace Studio DESIGN.md reference
-├── DESIGN.md             # Makerspace Studio design system, tokens, glass & a11y spec
+├── DESIGN.md             # Makerspace Studio Atelier design system and a11y spec
 ├── eslint.config.mjs     # ESLint 9 flat configuration for Next.js & TypeScript
 ├── next.config.ts        # Next.js configuration
 ├── package.json          # Project metadata, scripts, and dependencies
@@ -60,15 +60,17 @@ frontend/
 ├── postcss.config.mjs    # Tailwind CSS v4 PostCSS plugin configuration
 ├── tsconfig.json         # TypeScript compiler options and @/* path alias
 └── src/
-    └── app/
-        ├── globals.css   # Tailwind CSS v4 entry and base styles
-        ├── layout.tsx    # Root App Router layout and metadata
-        └── page.tsx      # Minimal starter home page
+        └── app/
+            ├── globals.css   # Tailwind CSS v4 entry and Atelier tokens
+            ├── layout.tsx    # Root App Router layout and metadata
+            └── page.tsx      # Visual prototype entry point
+    └── components/
+        └── prototype/        # Shell, dashboard, demo data, component preview
 ```
 
 ## Current Status
 
-The frontend foundation and Makerspace Studio design tokens (`globals.css`, `.studio-glass` utility, root layout alignment, `lucide-react`, and `clsx`) are initialized and verified. The visual prototype, application shell, and feature modules have not been built yet.
+The frontend foundation and Makerspace Studio tokens (`globals.css`, `.studio-glass` utility, root layout alignment, and Lucide icons) are initialized and verified. The visual prototype includes an inset application workspace, responsive shell, empty/populated demo states, and component preview. Production feature modules remain pending.
 
 ### Pending Integration
 

@@ -2,9 +2,12 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Makerspace V2",
+  title: "Makerspace Studio",
   description:
     "Integrated Resource Planning and Operations Management System for Makerspaces.",
+  icons: {
+    icon: "/icon.svg",
+  },
 };
 
 export default function RootLayout({

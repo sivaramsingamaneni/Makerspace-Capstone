@@ -18,4 +18,4 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 ## Makerspace Studio Design System
 
-Before creating or modifying any UI, layout, styling, or component files, read [`DESIGN.md`](./DESIGN.md) and follow all **[Finalized]** decisions (semantic `--studio-*` / Tailwind tokens, approved `.studio-glass` values, native system sans-serif stack, `tabular-nums` for operational quantities, Lucide stroke width `1.75`, WCAG AA accessibility tokens, and listed anti-patterns). Keep dark mode deferred until its palette is approved.
+Before creating or modifying any UI, layout, styling, or component files, read [`DESIGN.md`](./DESIGN.md) and follow the approved Makerspace Studio palette, semantic `--studio-*` / Tailwind tokens, unchanged `.studio-glass` values, native system sans-serif stack, `tabular-nums` for operational quantities, Lucide stroke width `1.75`, WCAG AA accessibility tokens, and listed anti-patterns. Keep dark mode deferred until its palette is approved.

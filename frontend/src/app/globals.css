@@ -9,18 +9,26 @@
 :root {
   color-scheme: light;
 
-  /* Finalized Makerspace Studio palette */
+  /* Approved Makerspace Studio palette */
   --studio-canvas: #edf1f6;
   --studio-surface: #ffffff;
+  --studio-navigation: #edf1f6;
   --studio-foreground: #1b2939;
   --studio-accent: #345c85;
   --studio-accent-foreground: #ffffff;
   --studio-muted: #64748b;
-  --studio-border: #dce3eb;
 
-  /* Supporting accessibility tokens */
+  /* Supporting accessibility and semantic tokens documented in DESIGN.md */
   --studio-muted-strong: #526176;
+  --studio-border: #dce3eb;
   --studio-control-border: #718096;
+  --studio-accent-soft: #e1eaf4;
+  --studio-selected: #e1eaf4;
+  --studio-accent-hover: #2c4f76;
+  --studio-success: #2f6b4f;
+  --studio-warning: #855a2a;
+  --studio-danger: #934b4b;
+  --studio-neutral: #526176;
 
   /* Approved Frosted Glass material values (do not alter without team review) */
   --studio-glass-bg: rgba(255, 255, 255, 0.3);
@@ -41,6 +49,7 @@
 @theme inline {
   --color-canvas: var(--studio-canvas);
   --color-surface: var(--studio-surface);
+  --color-navigation: var(--studio-navigation);
   --color-foreground: var(--studio-foreground);
   --color-accent: var(--studio-accent);
   --color-accent-foreground: var(--studio-accent-foreground);
@@ -48,6 +57,13 @@
   --color-muted-strong: var(--studio-muted-strong);
   --color-border: var(--studio-border);
   --color-control-border: var(--studio-control-border);
+  --color-accent-soft: var(--studio-accent-soft);
+  --color-selected: var(--studio-selected);
+  --color-accent-hover: var(--studio-accent-hover);
+  --color-success: var(--studio-success);
+  --color-warning: var(--studio-warning);
+  --color-danger: var(--studio-danger);
+  --color-neutral: var(--studio-neutral);
 
   --font-sans: var(--studio-font-sans);
 
