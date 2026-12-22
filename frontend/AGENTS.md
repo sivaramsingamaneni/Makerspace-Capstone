@@ -15,3 +15,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## Makerspace Studio Design System
+
+Before creating or modifying any UI, layout, styling, or component files, read [`DESIGN.md`](./DESIGN.md) and follow all **[Finalized]** decisions (semantic `--studio-*` / Tailwind tokens, approved `.studio-glass` values, native system sans-serif stack, `tabular-nums` for operational quantities, Lucide stroke width `1.75`, WCAG AA accessibility tokens, and listed anti-patterns). Keep dark mode deferred until its palette is approved.

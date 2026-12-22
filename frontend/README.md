@@ -7,9 +7,14 @@ Web application for **Makerspace V2**, an integrated resource planning and opera
 - **Framework:** Next.js 16 (App Router)
 - **UI Library:** React 19
 - **Language:** TypeScript 5 (`strict` mode, `@/*` → `./src/*`)
-- **Styling:** Tailwind CSS 4 (`@tailwindcss/postcss`)
+- **Styling:** Tailwind CSS 4 (`@tailwindcss/postcss`) with Makerspace Studio semantic tokens
+- **UI Utilities:** `lucide-react` (stroke width `1.75`) and `clsx`
 - **Linting:** ESLint 9 (`eslint-config-next`)
 - **Package Manager:** npm
+
+## Design System
+
+All visual, typography, color, frosted glass, accessibility, and anti-pattern guidelines are documented in [`DESIGN.md`](./DESIGN.md) (**Makerspace Studio**). Read `DESIGN.md` before building or modifying UI components.
 
 ## Ownership
 
@@ -46,7 +51,8 @@ Run these commands inside `frontend/`:
 ```text
 frontend/
 ├── .gitignore            # Ignores TypeScript incremental build cache (*.tsbuildinfo)
-├── AGENTS.md             # Auto-generated Next.js 16 developer/agent guidance
+├── AGENTS.md             # Next.js 16 agent rules + Makerspace Studio DESIGN.md reference
+├── DESIGN.md             # Makerspace Studio design system, tokens, glass & a11y spec
 ├── eslint.config.mjs     # ESLint 9 flat configuration for Next.js & TypeScript
 ├── next.config.ts        # Next.js configuration
 ├── package.json          # Project metadata, scripts, and dependencies
@@ -62,7 +68,7 @@ frontend/
 
 ## Current Status
 
-The frontend foundation is initialized and verified (`lint`, `typecheck`, and production `build` all pass). Only the minimal starter shell is currently implemented.
+The frontend foundation and Makerspace Studio design tokens (`globals.css`, `.studio-glass` utility, root layout alignment, `lucide-react`, and `clsx`) are initialized and verified. The visual prototype, application shell, and feature modules have not been built yet.
 
 ### Pending Integration
 
