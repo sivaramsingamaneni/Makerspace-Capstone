@@ -64,17 +64,53 @@ frontend/
     │   ├── (workspace)/
     │   │   ├── layout.tsx    # Reusable workspace route-group layout
     │   │   └── page.tsx      # Overview route at /
+    │   │   ├── inventory/    # Inventory skeleton
+    │   │   ├── requests/     # Requests skeleton
+    │   │   ├── allocations/  # Allocations and returns skeleton
+    │   │   ├── bookings/     # Bookings skeleton
+    │   │   ├── projects/     # Projects skeleton
+    │   │   ├── maintenance/  # Maintenance skeleton
+    │   │   ├── damage-reports/
+    │   │   ├── notifications/
+    │   │   ├── admin/        # Users, roles, and audit log skeletons
+    │   │   ├── reports/
+    │   │   ├── knowledge/
+    │   │   └── profile/
+    │   ├── not-found.tsx     # Invalid-route experience
     │   ├── globals.css       # Tailwind CSS v4 entry and Studio tokens
     │   └── layout.tsx        # Root App Router layout and metadata
     ├── components/
-    │   ├── layout/           # Workspace shell and typed navigation
+    │   ├── layout/           # Workspace shell, navigation, and page skeletons
     │   └── prototype/        # Overview, demo data, component preview
     └── ...
 ```
 
 ## Current Status
 
-The frontend foundation and Makerspace Studio tokens (`globals.css`, `.studio-glass` utility, root layout alignment, and Lucide icons) are initialized and verified. The visual prototype includes an inset application workspace, a reusable workspace route-group shell, empty/populated demo states, and component preview. Production feature modules remain pending.
+The frontend foundation and Makerspace Studio tokens (`globals.css`, `.studio-glass` utility, root layout alignment, and Lucide icons) are initialized and verified. The visual prototype includes an inset application workspace, a reusable workspace route-group shell, empty/populated demo states, and component preview. Functional route skeletons now exist for the documented operational modules, with API integration and business workflows remaining pending.
+
+### Workspace routes
+
+| Route | Module | Status |
+| --- | --- | --- |
+| `/` | Overview | Approved prototype |
+| `/inventory` | Inventory | Frontend skeleton; backend-supported |
+| `/projects` | Projects | Frontend skeleton; backend-supported |
+| `/requests` | Requests | Frontend skeleton; backend-supported |
+| `/allocations` | Allocations & returns | Frontend skeleton; backend-supported |
+| `/bookings` | Bookings | Frontend skeleton; backend-supported |
+| `/maintenance` | Maintenance | Frontend skeleton; backend-supported |
+| `/damage-reports` | Damage reports | Frontend skeleton; backend-supported |
+| `/notifications` | Notifications | Frontend skeleton; backend-supported |
+| `/admin/users` | User management | Frontend skeleton; backend-supported |
+| `/admin/roles` | Role management | Frontend skeleton; backend-supported |
+| `/admin/audit-logs` | Audit logs | Frontend skeleton; backend-supported |
+| `/reports` | Reports and analytics | Frontend skeleton; backend-supported |
+| `/profile` | User profile | Frontend skeleton; backend-supported |
+| `/knowledge` | Knowledge assistant | Planned placeholder; no documented API route |
+
+Routes establish structure only. They do not perform authentication,
+authorization, API calls, mutations, or permission filtering.
 
 ### Pending Integration
 

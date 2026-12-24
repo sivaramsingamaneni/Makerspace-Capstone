@@ -155,14 +155,27 @@ drawer focus movement and restoration, Escape dismissal, dialog semantics,
 accessible names, labelled statuses, reduced motion, and reduced transparency.
 Unknown data is never represented as zero.
 
-## 9. Engineering alignment
+## 9. Module route conventions
+
+Workspace modules reuse the shared inset shell, sidebar, sticky header, and
+route-aware breadcrumb. Each module skeleton uses a concise page header with
+the module context, title, description, and Lucide icon, followed by a solid
+white status surface.
+
+Skeleton routes explicitly state whether they are backend-supported but not yet
+integrated, or planned without a documented backend route. They must not show
+fabricated records, operational counts, fake users, permissions, or
+non-functional action controls. An implemented module with no records will use
+a separate data-backed empty state once API integration exists.
+
+## 10. Engineering alignment
 
 Use Next.js App Router, React, strict TypeScript, Tailwind CSS v4, and existing
 Lucide dependencies. Prefer Server Components; use client code only for
 prototype interaction. Do not add dependencies, authentication, API
 communication, mutation, or production modules in this phase.
 
-## 10. Anti-patterns
+## 11. Anti-patterns
 
 Do not introduce neon palettes, NeoBrutalism, thick black borders, hard offset
 shadows, decorative gradients, repeated KPI grids, oversized empty cards,

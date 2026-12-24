@@ -1,6 +1,11 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { X } from "lucide-react";
 import type { RefObject } from "react";
 import {
+  isNavigationItemActive,
   navigationGroups,
   settingsNavigationItem,
 } from "./navigation-config";
@@ -12,6 +17,8 @@ export function Sidebar({
   onClose?: () => void;
   closeButtonRef?: RefObject<HTMLButtonElement | null>;
 }) {
+  const pathname = usePathname();
+
   return (
     <aside className="studio-glass flex h-full w-[240px] shrink-0 flex-col border-r px-4 py-5">
       <nav
@@ -58,26 +65,27 @@ export function Sidebar({
                 {group.items.map((item) => {
                   const Icon = item.icon;
                   return (
-                    <button
+                    <Link
                       key={item.label}
-                      type="button"
-                      onClick={item.available ? onClose : undefined}
-                      aria-current={item.active ? "page" : undefined}
-                      aria-disabled={!item.available}
+                      href={item.href}
+                      onClick={onClose}
+                      aria-current={
+                        isNavigationItemActive(item, pathname) ? "page" : undefined
+                      }
                       title={
-                        item.available
-                          ? "Current workspace view"
-                          : "Available in a later product phase"
+                        item.status === "planned"
+                          ? "Planned frontend route"
+                          : "Open workspace view"
                       }
                       className={`flex min-h-10 w-full items-center gap-3 rounded-md border px-2.5 text-left text-[13px] font-medium transition-colors ${
-                        item.active
+                        isNavigationItemActive(item, pathname)
                           ? "border-accent/20 bg-selected text-accent"
                           : "border-transparent text-muted-strong hover:bg-white/60 hover:text-foreground"
-                      } ${!item.available ? "cursor-default" : ""}`}
+                      }`}
                     >
                       <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
                       <span>{item.label}</span>
-                    </button>
+                    </Link>
                   );
                 })}
               </div>
@@ -86,11 +94,9 @@ export function Sidebar({
         </div>
 
         <div className="mt-auto border-t border-border/80 pt-4">
-          <button
-            type="button"
-            aria-disabled={!settingsNavigationItem.available}
+          <span
             title="Available in a later product phase"
-            className="flex min-h-10 w-full cursor-default items-center gap-3 rounded-md border border-transparent px-2.5 text-left text-[13px] font-medium text-muted-strong hover:bg-white/60"
+            className="flex min-h-10 w-full cursor-default items-center gap-3 rounded-md border border-transparent px-2.5 text-left text-[13px] font-medium text-muted-strong"
           >
             <settingsNavigationItem.icon
               size={18}
@@ -98,7 +104,7 @@ export function Sidebar({
               aria-hidden="true"
             />
             <span>{settingsNavigationItem.label}</span>
-          </button>
+          </span>
           <div className="mt-5 px-2">
             <p className="text-xs font-medium text-foreground">Workshop view</p>
             <p className="mt-1 text-[11px] leading-4 text-muted-strong">
