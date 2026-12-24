@@ -2,11 +2,11 @@
 
 **Project:** Makerspace V2 Frontend
 **Branch:** `feature/frontend-skeleton`
-**Status:** Visual refinement prototype
+**Status:** Visual prototype and production-oriented shell
 
 This document is the source of truth for the light-mode visual language. The
-current prototype keeps the inset Atelier Workspace structure while restoring
-the original Makerspace Studio blue-grey palette.
+current prototype keeps the approved inset workspace structure with the original
+Makerspace Studio blue-grey palette.
 
 ## 1. Design identity
 
