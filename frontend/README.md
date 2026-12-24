@@ -34,6 +34,18 @@ cd frontend
 npm ci
 ```
 
+## Local API Environment
+
+Create `frontend/.env.local` for local development:
+
+```dotenv
+NEXT_PUBLIC_API_BASE_URL=http://localhost:8000/api/v1
+```
+
+`NEXT_PUBLIC_` variables are public and may be embedded in the browser bundle.
+This value is only the backend API URL; never place database credentials,
+session secrets, or other backend secrets in frontend environment files.
+
 ## Development Commands
 
 Run these commands inside `frontend/`:
@@ -42,9 +54,22 @@ Run these commands inside `frontend/`:
 | --- | --- |
 | `npm run dev` | Start the local development server at `http://localhost:3000` |
 | `npm run lint` | Run ESLint checks |
+| `npm run test` | Run the permanent API-layer test suite once |
+| `npm run test:watch` | Run the API-layer tests in watch mode |
 | `npm run typecheck` | Run TypeScript type checking (`tsc --noEmit`) |
 | `npm run build` | Create an optimized production build |
 | `npm run start` | Serve the production build locally |
+
+API-layer tests live beside their implementations under
+`src/lib/**/*.test.ts`. They use Vitest's native Fetch mocks and controlled
+Node `window` globals. They do not contact FastAPI or PostgreSQL, access real
+cookies, or use real credentials.
+
+The tests do not verify real browser cookie, CORS, redirect, or multi-tab
+behavior. Those boundaries require future browser end-to-end testing.
+Authentication wrappers also intentionally do not coordinate React state,
+redirects, session restoration, overlapping operations, or cross-tab CSRF
+rotation; those responsibilities belong to the future authentication provider.
 
 ## Folder Structure
 
