@@ -1,11 +1,29 @@
 import type { AuthUser } from "@/types/auth";
 import { ApiError } from "../api/errors";
 
+export type AuthIdentityConstraint = {
+  userId?: string;
+  email?: string;
+};
+
+export function hasSufficientOriginalIdentity(
+  identity: AuthIdentityConstraint | undefined,
+): boolean {
+  return Boolean(identity?.userId?.trim());
+}
+
+export type AuthRecoverySource = "restoration" | "login" | "logout";
+export type AuthRecoveryAction =
+  | "authenticate"
+  | "reconcile-signout"
+  | "continue-signout";
+
 export type AuthStatus =
   | "initializing"
   | "unauthenticated"
   | "authenticating"
   | "logging-out"
+  | "recovering"
   | "authenticated"
   | "recoverable-error";
 
@@ -51,8 +69,24 @@ export type AuthState =
       error: ApiError;
       partialAuthentication: boolean;
       csrfReady: boolean;
-      source: "restoration" | "login" | "logout";
+      source: AuthRecoverySource;
       signOutRequested: boolean;
+      expectedIdentity?: AuthIdentityConstraint;
+      reconciliationStatus?: "active-session" | "active-session-unverified";
+      recoveryClassification?: "identity-mismatch" | "identity-unavailable";
+      dispatchMayHaveStarted?: boolean;
+    }
+  | {
+      status: "recovering";
+      session: null;
+      error: ApiError | null;
+      recovery: {
+        source: AuthRecoverySource;
+        action: AuthRecoveryAction;
+        partialAuthentication: boolean;
+        signOutIntentStatus?: "pending" | "confirmed" | "unresolved";
+        expectedIdentity?: AuthIdentityConstraint;
+      };
     };
 
 export type AuthFailurePhase = "login" | "current-user" | "identity";
@@ -133,7 +167,8 @@ export function getLoginAdmission(
     operationActive ||
     state.status === "initializing" ||
     state.status === "authenticating" ||
-    state.status === "logging-out"
+    state.status === "logging-out" ||
+    state.status === "recovering"
   ) {
     return "operation-in-progress";
   }
@@ -161,6 +196,7 @@ export function getLogoutAdmission(
     state.status === "initializing" ||
     state.status === "authenticating" ||
     state.status === "logging-out" ||
+    state.status === "recovering" ||
     signOutIntentStatus === "pending"
   ) {
     return "operation-in-progress";
@@ -168,6 +204,59 @@ export function getLogoutAdmission(
 
   if (signOutIntentStatus === "unresolved") return "sign-out-unresolved";
   if (state.status !== "authenticated") return "not-authenticated";
+  return "allowed";
+}
+
+export type RecoveryAdmission =
+  | "allowed"
+  | "operation-in-progress"
+  | "sign-out-required"
+  | "incompatible-state";
+
+export function getRecoveryAdmission(
+  state: AuthState,
+  operationActive: boolean,
+  signOutIntentStatus: "pending" | "confirmed" | "unresolved" | undefined,
+  action: AuthRecoveryAction,
+): RecoveryAdmission {
+  if (
+    operationActive ||
+    state.status === "initializing" ||
+    state.status === "authenticating" ||
+    state.status === "logging-out" ||
+    state.status === "recovering"
+  ) {
+    return "operation-in-progress";
+  }
+
+  if (action === "authenticate") {
+    if (signOutIntentStatus !== undefined) return "sign-out-required";
+    if (
+      state.status === "recoverable-error" &&
+      (state.source === "restoration" || state.source === "login")
+    ) {
+      return "allowed";
+    }
+    return "incompatible-state";
+  }
+
+  if (
+    signOutIntentStatus !== "unresolved" ||
+    state.status !== "recoverable-error" ||
+    state.source !== "logout" ||
+    !state.signOutRequested
+  ) {
+    return "sign-out-required";
+  }
+
+  if (
+    action === "continue-signout" &&
+    (state.reconciliationStatus !== "active-session" ||
+      !hasSufficientOriginalIdentity(state.expectedIdentity))
+  ) {
+    return "incompatible-state";
+  }
+
   return "allowed";
 }
 

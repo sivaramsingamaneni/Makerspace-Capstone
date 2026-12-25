@@ -12,22 +12,37 @@ import { LoginForm } from "./login-form";
 import { loginErrorMessage } from "./login-error";
 import {
   getAuthPresentation,
+  recoveryActionMessage,
   restorationMessage,
 } from "./auth-presentation";
+import { getSignOutRecoveryPresentation } from "@/components/layout/workspace-signout";
 
 function AuthStatePanel({
   heading,
   description,
   loading = false,
+  action,
+  secondaryAction,
 }: {
   heading: string;
   description: string;
   loading?: boolean;
+  action?: {
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+  };
+  secondaryAction?: {
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+  };
 }) {
   return (
     <div
       role="status"
       aria-live="polite"
+      aria-busy={loading || action?.disabled || undefined}
       className="space-y-4 rounded-md border border-border bg-white px-4 py-5 text-center"
     >
       {loading ? (
@@ -45,6 +60,26 @@ function AuthStatePanel({
         </h1>
         <p className="text-sm leading-5 text-muted-strong">{description}</p>
       </div>
+      {action ? (
+        <button
+          type="button"
+          onClick={action.onClick}
+          disabled={action.disabled}
+          className="inline-flex h-11 w-full items-center justify-center rounded-md bg-accent px-4 text-sm font-medium text-accent-foreground transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {action.label}
+        </button>
+      ) : null}
+      {secondaryAction ? (
+        <button
+          type="button"
+          onClick={secondaryAction.onClick}
+          disabled={secondaryAction.disabled}
+          className="inline-flex h-10 w-full items-center justify-center rounded-md border border-control-border bg-white px-4 text-sm font-medium text-foreground transition-colors hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {secondaryAction.label}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -67,10 +102,19 @@ function LoginHeading() {
 
 export function LoginScreen() {
   const router = useRouter();
-  const { login, state, status } = useAuth();
+  const {
+    continueSignOut,
+    login,
+    recoverAuthentication,
+    reconcileSignOut,
+    state,
+    status,
+  } = useAuth();
   const mountedRef = useRef(true);
   const navigationStartedRef = useRef(false);
   const [formError, setFormError] = useState<string>();
+  const [recoveryActionPending, setRecoveryActionPending] = useState(false);
+  const [recoveryActionError, setRecoveryActionError] = useState<string>();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -113,6 +157,82 @@ export function LoginScreen() {
     }
   }
 
+  async function handleRecovery(): Promise<void> {
+    if (
+      !mountedRef.current ||
+      recoveryActionPending ||
+      state.status !== "recoverable-error" ||
+      state.source === "logout"
+    ) {
+      return;
+    }
+
+    setRecoveryActionError(undefined);
+    setRecoveryActionPending(true);
+    try {
+      await recoverAuthentication();
+    } catch {
+      if (mountedRef.current) {
+        setRecoveryActionError(
+          "Session recovery could not be started. Please try again.",
+        );
+      }
+    } finally {
+      if (mountedRef.current) setRecoveryActionPending(false);
+    }
+  }
+
+  async function handleCheckSignOutStatus(): Promise<void> {
+    if (
+      !mountedRef.current ||
+      recoveryActionPending ||
+      state.status !== "recoverable-error" ||
+      state.source !== "logout"
+    ) {
+      return;
+    }
+
+    setRecoveryActionError(undefined);
+    setRecoveryActionPending(true);
+    try {
+      await reconcileSignOut();
+    } catch {
+      if (mountedRef.current) {
+        setRecoveryActionError(
+          "Sign-out status could not be checked. Please try again.",
+        );
+      }
+    } finally {
+      if (mountedRef.current) setRecoveryActionPending(false);
+    }
+  }
+
+  async function handleContinueSignOut(): Promise<void> {
+    if (
+      !mountedRef.current ||
+      recoveryActionPending ||
+      state.status !== "recoverable-error" ||
+      state.source !== "logout" ||
+      state.reconciliationStatus !== "active-session"
+    ) {
+      return;
+    }
+
+    setRecoveryActionError(undefined);
+    setRecoveryActionPending(true);
+    try {
+      await continueSignOut();
+    } catch {
+      if (mountedRef.current) {
+        setRecoveryActionError(
+          "Sign out could not be completed. Please try again.",
+        );
+      }
+    } finally {
+      if (mountedRef.current) setRecoveryActionPending(false);
+    }
+  }
+
   const presentation = getAuthPresentation(state);
 
   if (presentation === "initializing") {
@@ -135,6 +255,30 @@ export function LoginScreen() {
     );
   }
 
+  if (presentation === "recovering") {
+    const signOutRecovery =
+      state.status === "recovering" && state.recovery.source === "logout"
+        ? state.recovery.action
+        : undefined;
+    return (
+      <AuthStatePanel
+        heading={
+          signOutRecovery === "reconcile-signout"
+            ? "Checking sign-out status…"
+            : signOutRecovery === "continue-signout"
+              ? "Continuing sign out…"
+              : "Recovering your session"
+        }
+        description={
+          signOutRecovery
+            ? "Please wait while we securely resolve your sign-out request."
+            : "Please wait while we securely verify your workspace session."
+        }
+        loading
+      />
+    );
+  }
+
   if (presentation === "authenticated") {
     return (
       <AuthStatePanel
@@ -150,11 +294,59 @@ export function LoginScreen() {
       state.error,
       state.partialAuthentication,
       state.source,
+      state.recoveryClassification,
     );
+    const signOutRecovery =
+      state.source === "logout"
+        ? getSignOutRecoveryPresentation(
+            state.reconciliationStatus,
+            state.recoveryClassification,
+          )
+        : undefined;
+    const recoveryAction =
+      state.source === "logout"
+        ? signOutRecovery?.primaryAction === "continue-signout"
+          ? {
+              label: "Continue sign out",
+            }
+          : {
+              label: "Check sign-out status",
+            }
+        : recoveryActionMessage(state.source);
+    const recoveryActionHandler =
+      state.source === "logout"
+        ? signOutRecovery?.primaryAction === "continue-signout"
+          ? handleContinueSignOut
+          : handleCheckSignOutStatus
+        : handleRecovery;
     return (
       <AuthStatePanel
-        heading={message.heading}
-        description={message.description}
+        heading={signOutRecovery?.heading ?? message.heading}
+        description={
+          recoveryActionError ??
+          signOutRecovery?.description ??
+          message.description
+        }
+        action={
+          recoveryAction
+            ? {
+                label: recoveryAction.label,
+                onClick: recoveryActionHandler,
+                disabled:
+                  recoveryActionPending || status === "recovering",
+              }
+            : undefined
+        }
+        secondaryAction={
+          signOutRecovery?.secondaryAction === "check-status"
+            ? {
+                label: "Check sign-out status",
+                onClick: handleCheckSignOutStatus,
+                disabled:
+                  recoveryActionPending || status === "recovering",
+              }
+            : undefined
+        }
       />
     );
   }

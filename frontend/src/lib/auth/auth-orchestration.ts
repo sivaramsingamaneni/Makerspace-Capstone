@@ -24,7 +24,12 @@ import {
   invalidateCsrfCommit,
   invalidateCsrfTokenIfUnchanged,
 } from "./csrf-store";
-import type { AuthFailurePhase, AuthSession } from "./auth-state";
+import type {
+  AuthFailurePhase,
+  AuthIdentityConstraint,
+  AuthSession,
+} from "./auth-state";
+import { hasSufficientOriginalIdentity } from "./auth-state";
 import type {
   CsrfTokenResponse,
   LoginRequest,
@@ -63,6 +68,8 @@ export class LoginOrchestrationError extends Error {
   readonly phase: LoginFailurePhase;
   readonly partialAuthentication: boolean;
   readonly csrfReady: boolean;
+  readonly expectedIdentity?: ExpectedAuthIdentity;
+  readonly classification?: "identity-mismatch";
 
   constructor(
     apiError: ApiError,
@@ -70,6 +77,8 @@ export class LoginOrchestrationError extends Error {
       phase: LoginFailurePhase;
       partialAuthentication: boolean;
       csrfReady: boolean;
+      expectedIdentity?: ExpectedAuthIdentity;
+      classification?: "identity-mismatch";
     },
   ) {
     super(apiError.message);
@@ -78,6 +87,8 @@ export class LoginOrchestrationError extends Error {
     this.phase = options.phase;
     this.partialAuthentication = options.partialAuthentication;
     this.csrfReady = options.csrfReady;
+    this.expectedIdentity = options.expectedIdentity;
+    this.classification = options.classification;
   }
 }
 
@@ -151,9 +162,70 @@ export class LogoutOrchestrationError extends Error {
   }
 }
 
+export type ExpectedAuthIdentity = AuthIdentityConstraint;
+
+export type RecoveryAction =
+  | "authenticate"
+  | "reconcile-signout"
+  | "continue-signout";
+
+export type RecoveryFailureClassification =
+  | "confirmed-unauthenticated"
+  | "confirmed-invalid-session"
+  | "active-session"
+  | "active-session-unverified"
+  | "recoverable-failure"
+  | "identity-mismatch"
+  | "identity-unavailable"
+  | "partial-authentication"
+  | "confirmed-pre-mutation-rejection"
+  | "uncertain-outcome"
+  | "operation-conflict"
+  | "cancelled";
+
+export type RecoveryFailurePhase =
+  | "admission"
+  | "current-user"
+  | "identity"
+  | "csrf"
+  | "logout";
+
+export class RecoveryOrchestrationError extends Error {
+  readonly apiError: ApiError;
+  readonly action: RecoveryAction;
+  readonly phase: RecoveryFailurePhase;
+  readonly classification: RecoveryFailureClassification;
+  readonly partialAuthentication: boolean;
+  readonly csrfReady: boolean;
+  readonly dispatchMayHaveStarted: boolean;
+
+  constructor(
+    apiError: ApiError,
+    options: {
+      action: RecoveryAction;
+      phase: RecoveryFailurePhase;
+      classification: RecoveryFailureClassification;
+      partialAuthentication: boolean;
+      csrfReady: boolean;
+      dispatchMayHaveStarted: boolean;
+    },
+  ) {
+    super(apiError.message);
+    this.name = "RecoveryOrchestrationError";
+    this.apiError = apiError;
+    this.action = options.action;
+    this.phase = options.phase;
+    this.classification = options.classification;
+    this.partialAuthentication = options.partialAuthentication;
+    this.csrfReady = options.csrfReady;
+    this.dispatchMayHaveStarted = options.dispatchMayHaveStarted;
+  }
+}
+
 export type LoginOrchestrationResult = {
   operationId: number;
   session: AuthSession;
+  expectedIdentity: ExpectedAuthIdentity;
   invalidateCsrf: () => void;
 };
 
@@ -161,6 +233,53 @@ export type LogoutOrchestrationResult = {
   operationId: number;
   classification: "confirmed-logout";
   response?: LogoutResponse;
+};
+
+export type RecoveryAuthenticatedResult = {
+  action: "authenticate";
+  operationId: number;
+  session: AuthSession;
+  invalidateCsrf: () => void;
+};
+
+export type SignOutStatusResult =
+  | {
+      action: "reconcile-signout";
+      operationId: number;
+      status: "confirmed-invalid-session";
+    }
+  | {
+      action: "reconcile-signout";
+      operationId: number;
+      status: "active-session";
+    }
+  | {
+      action: "reconcile-signout";
+      operationId: number;
+      status: "active-session-unverified";
+    };
+
+export type ContinueSignOutResult = {
+  action: "continue-signout";
+  operationId: number;
+  status: "confirmed-signout" | "confirmed-invalid-session";
+  response?: LogoutResponse;
+};
+
+export type RecoveryRequestOptions = AuthRequestOptions & {
+  expectedIdentity?: ExpectedAuthIdentity;
+};
+
+export type RecoveryOrchestrator = {
+  recoverAuthentication: (
+    options?: RecoveryRequestOptions,
+  ) => Promise<RecoveryAuthenticatedResult>;
+  reconcileSignOut: (
+    options?: RecoveryRequestOptions,
+  ) => Promise<SignOutStatusResult>;
+  continueSignOut: (
+    options?: RecoveryRequestOptions,
+  ) => Promise<ContinueSignOutResult | SignOutStatusResult>;
 };
 
 export type LoginOrchestrator = {
@@ -176,6 +295,9 @@ export type LoginOrchestrator = {
   logout: (
     options?: AuthRequestOptions,
   ) => Promise<LogoutOrchestrationResult>;
+  recoverAuthentication: RecoveryOrchestrator["recoverAuthentication"];
+  reconcileSignOut: RecoveryOrchestrator["reconcileSignOut"];
+  continueSignOut: RecoveryOrchestrator["continueSignOut"];
   dispose: () => void;
 };
 
@@ -252,6 +374,38 @@ function sessionFromMe(response: MeResponse): AuthSession {
   };
 }
 
+function expectedIdentityFromLoginRequest(
+  credentials: LoginRequest,
+): ExpectedAuthIdentity {
+  return { email: credentials.email.trim().toLowerCase() };
+}
+
+function expectedIdentityFromLoginResponse(
+  response: LoginResponse,
+): ExpectedAuthIdentity {
+  return {
+    userId: response.user.id,
+    email: response.user.email.trim().toLowerCase(),
+  };
+}
+
+function identityMatches(
+  expected: ExpectedAuthIdentity | undefined,
+  actual: MeResponse["user"],
+): boolean {
+  if (!expected) return true;
+  if (expected.userId !== undefined && expected.userId !== actual.id) {
+    return false;
+  }
+  if (
+    expected.email !== undefined &&
+    expected.email !== actual.email.trim().toLowerCase()
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function createLoginOrchestrator(
   api: AuthApi = defaultAuthApi,
   coordinator: AuthCoordinator = createAuthCoordinator(),
@@ -273,6 +427,7 @@ export function createLoginOrchestrator(
     options: AuthRequestOptions = {},
   ): Promise<LoginOrchestrationResult> {
     let operation: AuthOperation;
+    let expectedIdentity = expectedIdentityFromLoginRequest(credentials);
 
     try {
       operation = coordinator.acquire("login", {
@@ -284,6 +439,7 @@ export function createLoginOrchestrator(
           phase: "login",
           partialAuthentication: false,
           csrfReady: false,
+          expectedIdentity,
         });
       }
 
@@ -297,6 +453,7 @@ export function createLoginOrchestrator(
             phase: "login",
             partialAuthentication: false,
             csrfReady: getCsrfToken() !== null,
+            expectedIdentity,
           },
         );
       }
@@ -313,6 +470,7 @@ export function createLoginOrchestrator(
           ...options,
           signal: operation.signal,
         });
+        expectedIdentity = expectedIdentityFromLoginResponse(loginResponse);
       } catch (error) {
         if (operation.signal.aborted) {
           invalidateCsrfTokenIfUnchanged(
@@ -323,6 +481,7 @@ export function createLoginOrchestrator(
             phase: "login",
             partialAuthentication: false,
             csrfReady: false,
+            expectedIdentity,
           });
         }
 
@@ -335,6 +494,7 @@ export function createLoginOrchestrator(
           phase: "login",
           partialAuthentication: false,
           csrfReady: getCsrfToken() !== null,
+          expectedIdentity,
         });
       }
 
@@ -357,6 +517,7 @@ export function createLoginOrchestrator(
             phase: "current-user",
             partialAuthentication: true,
             csrfReady: false,
+            expectedIdentity,
           });
         }
 
@@ -366,6 +527,7 @@ export function createLoginOrchestrator(
           phase: "current-user",
           partialAuthentication: true,
           csrfReady: getCsrfToken() !== null,
+          expectedIdentity,
         });
       }
 
@@ -377,6 +539,8 @@ export function createLoginOrchestrator(
           phase: "identity",
           partialAuthentication: true,
           csrfReady: false,
+          expectedIdentity,
+          classification: "identity-mismatch",
         });
       }
 
@@ -392,12 +556,14 @@ export function createLoginOrchestrator(
           phase: "identity",
           partialAuthentication: true,
           csrfReady: false,
+          expectedIdentity,
         });
       }
 
       return {
         operationId: operation.id,
         session: sessionFromMe(currentUser),
+        expectedIdentity,
         invalidateCsrf: () => invalidateCsrfCommit(csrfCommit),
       };
     } finally {
@@ -526,6 +692,10 @@ export function createLoginOrchestrator(
       return {
         operationId: operation.id,
         session: sessionFromMe(currentUser),
+        expectedIdentity: {
+          userId: currentUser.user.id,
+          email: currentUser.user.email.trim().toLowerCase(),
+        },
         invalidateCsrf: () => invalidateCsrfCommit(csrfCommit),
       };
     } finally {
@@ -535,39 +705,42 @@ export function createLoginOrchestrator(
 
   async function logout(
     options: AuthRequestOptions = {},
+    providedOperation?: AuthOperation,
   ): Promise<LogoutOrchestrationResult> {
-    let operation: AuthOperation;
+    let operation: AuthOperation = providedOperation as AuthOperation;
 
-    try {
-      operation = coordinator.acquire("logout", {
-        signal: options.signal,
-      });
-    } catch (error) {
-      if (error instanceof AuthOperationDisposedError) {
-        throw new LogoutOrchestrationError(apiCancellationError(), {
-          phase: "admission",
-          classification: "cancelled",
-          dispatchMayHaveStarted: false,
-          csrfReady: false,
+    if (!providedOperation) {
+      try {
+        operation = coordinator.acquire("logout", {
+          signal: options.signal,
         });
-      }
-
-      if (error instanceof AuthOperationConflictError) {
-        throw new LogoutOrchestrationError(
-          new ApiError(
-            "conflict",
-            "An authentication operation is already in progress.",
-          ),
-          {
+      } catch (error) {
+        if (error instanceof AuthOperationDisposedError) {
+          throw new LogoutOrchestrationError(apiCancellationError(), {
             phase: "admission",
-            classification: "operation-conflict",
+            classification: "cancelled",
             dispatchMayHaveStarted: false,
             csrfReady: false,
-          },
-        );
-      }
+          });
+        }
 
-      throw error;
+        if (error instanceof AuthOperationConflictError) {
+          throw new LogoutOrchestrationError(
+            new ApiError(
+              "conflict",
+              "An authentication operation is already in progress.",
+            ),
+            {
+              phase: "admission",
+              classification: "operation-conflict",
+              dispatchMayHaveStarted: false,
+              csrfReady: false,
+            },
+          );
+        }
+
+        throw error;
+      }
     }
 
     const tokenSnapshot = getCsrfTokenSnapshot();
@@ -722,6 +895,399 @@ export function createLoginOrchestrator(
       }
       throw error;
     } finally {
+      if (!providedOperation) operation.release();
+    }
+  }
+
+  function acquireRecovery(
+    action: RecoveryAction,
+    options: RecoveryRequestOptions,
+  ): AuthOperation {
+    try {
+      return coordinator.acquire("recovery", {
+        signal: options.signal,
+      });
+    } catch (error) {
+      if (error instanceof AuthOperationDisposedError) {
+        throw new RecoveryOrchestrationError(apiCancellationError(), {
+          action,
+          phase: "admission",
+          classification: "cancelled",
+          partialAuthentication: false,
+          csrfReady: false,
+          dispatchMayHaveStarted: false,
+        });
+      }
+      if (error instanceof AuthOperationConflictError) {
+        throw new RecoveryOrchestrationError(
+          new ApiError(
+            "conflict",
+            "An authentication operation is already in progress.",
+          ),
+          {
+            action,
+            phase: "admission",
+            classification: "operation-conflict",
+            partialAuthentication: false,
+            csrfReady: getCsrfToken() !== null,
+            dispatchMayHaveStarted: false,
+          },
+        );
+      }
+      throw error;
+    }
+  }
+
+  function recoveryError(
+    operation: AuthOperation,
+    snapshot: ReturnType<typeof getCsrfTokenSnapshot>,
+    options: {
+      action: RecoveryAction;
+      phase: RecoveryFailurePhase;
+      error: ApiError;
+      classification: RecoveryFailureClassification;
+      partialAuthentication: boolean;
+      dispatchMayHaveStarted: boolean;
+      clearToken?: boolean;
+    },
+  ): RecoveryOrchestrationError {
+    if (options.clearToken !== false && operation.isOwned() && !operation.isReleased()) {
+      try {
+        clearCsrfTokenForOperation(operation);
+      } catch {
+        invalidateCsrfTokenIfUnchanged(operation, snapshot);
+      }
+    }
+    return new RecoveryOrchestrationError(options.error, {
+      action: options.action,
+      phase: options.phase,
+      classification: options.classification,
+      partialAuthentication: options.partialAuthentication,
+      csrfReady: false,
+      dispatchMayHaveStarted: options.dispatchMayHaveStarted,
+    });
+  }
+
+  function recoveryCancellation(
+    operation: AuthOperation,
+    snapshot: ReturnType<typeof getCsrfTokenSnapshot>,
+    action: RecoveryAction,
+    phase: RecoveryFailurePhase,
+    partialAuthentication: boolean,
+    dispatchMayHaveStarted: boolean,
+  ): RecoveryOrchestrationError {
+    return recoveryError(operation, snapshot, {
+      action,
+      phase,
+      error: apiCancellationError(),
+      classification: "cancelled",
+      partialAuthentication,
+      dispatchMayHaveStarted,
+    });
+  }
+
+  async function recoverAuthentication(
+    options: RecoveryRequestOptions = {},
+  ): Promise<RecoveryAuthenticatedResult> {
+    const action: RecoveryAction = "authenticate";
+    const operation = acquireRecovery(action, options);
+    const snapshot = getCsrfTokenSnapshot();
+
+    try {
+      let currentUser: MeResponse;
+      try {
+        currentUser = await api.getCurrentUser({
+          signal: operation.signal,
+          timeoutMs: options.timeoutMs,
+        });
+        operation.assertCurrent();
+      } catch (error) {
+        if (operation.signal.aborted) {
+          throw recoveryCancellation(
+            operation,
+            snapshot,
+            action,
+            "current-user",
+            false,
+            false,
+          );
+        }
+        const apiError = normalizeError(error);
+        throw recoveryError(operation, snapshot, {
+          action,
+          phase: "current-user",
+          error: apiError,
+          classification:
+            apiError.status === 401
+              ? "confirmed-unauthenticated"
+              : "recoverable-failure",
+          partialAuthentication: false,
+          dispatchMayHaveStarted: false,
+        });
+      }
+
+      if (!identityMatches(options.expectedIdentity, currentUser.user)) {
+        throw recoveryError(operation, snapshot, {
+          action,
+          phase: "identity",
+          error: apiInvalidResponseError(),
+          classification: "identity-mismatch",
+          partialAuthentication: true,
+          dispatchMayHaveStarted: false,
+        });
+      }
+
+      let csrfResponse: CsrfTokenResponse;
+      try {
+        csrfResponse = await api.refreshCsrf({
+          signal: operation.signal,
+          timeoutMs: options.timeoutMs,
+        });
+        operation.assertCurrent();
+      } catch (error) {
+        if (operation.signal.aborted) {
+          throw recoveryCancellation(
+            operation,
+            snapshot,
+            action,
+            "csrf",
+            true,
+            false,
+          );
+        }
+        const apiError = normalizeError(error);
+        throw recoveryError(operation, snapshot, {
+          action,
+          phase: "csrf",
+          error: apiError,
+          classification:
+            apiError.status === 401
+              ? "confirmed-unauthenticated"
+              : "partial-authentication",
+          partialAuthentication: true,
+          dispatchMayHaveStarted: false,
+        });
+      }
+
+      let csrfCommit: ReturnType<typeof commitCsrfToken>;
+      try {
+        csrfCommit = commitCsrfToken(operation, csrfResponse.csrf_token);
+      } catch {
+        throw recoveryCancellation(
+          operation,
+          snapshot,
+          action,
+          "csrf",
+          true,
+          false,
+        );
+      }
+
+      return {
+        action,
+        operationId: operation.id,
+        session: sessionFromMe(currentUser),
+        invalidateCsrf: () => invalidateCsrfCommit(csrfCommit),
+      };
+    } finally {
+      operation.release();
+    }
+  }
+
+  async function reconcileSignOut(
+    options: RecoveryRequestOptions = {},
+  ): Promise<SignOutStatusResult> {
+    const action: RecoveryAction = "reconcile-signout";
+    const operation = acquireRecovery(action, options);
+    const snapshot = getCsrfTokenSnapshot();
+
+    try {
+      try {
+        const currentUser = await api.getCurrentUser({
+          signal: operation.signal,
+          timeoutMs: options.timeoutMs,
+        });
+        operation.assertCurrent();
+        if (!identityMatches(options.expectedIdentity, currentUser.user)) {
+          throw recoveryError(operation, snapshot, {
+            action,
+            phase: "identity",
+            error: apiInvalidResponseError(),
+            classification: "identity-mismatch",
+            partialAuthentication: false,
+            dispatchMayHaveStarted: false,
+            clearToken: false,
+          });
+        }
+        return {
+          action,
+          operationId: operation.id,
+          status: hasSufficientOriginalIdentity(options.expectedIdentity)
+            ? "active-session"
+            : "active-session-unverified",
+        };
+      } catch (error) {
+        if (error instanceof RecoveryOrchestrationError) throw error;
+        if (operation.signal.aborted) {
+          throw recoveryCancellation(
+            operation,
+            snapshot,
+            action,
+            "current-user",
+            false,
+            false,
+          );
+        }
+        const apiError = normalizeError(error);
+        if (apiError.status === 401) {
+          return {
+            action,
+            operationId: operation.id,
+            status: "confirmed-invalid-session",
+          };
+        }
+        throw recoveryError(operation, snapshot, {
+          action,
+          phase: "current-user",
+          error: apiError,
+          classification:
+            apiError.status === 401
+              ? "confirmed-unauthenticated"
+              : "recoverable-failure",
+          partialAuthentication: false,
+          dispatchMayHaveStarted: false,
+          clearToken: false,
+        });
+      }
+    } finally {
+      operation.release();
+    }
+  }
+
+  async function continueSignOut(
+    options: RecoveryRequestOptions = {},
+  ): Promise<ContinueSignOutResult | SignOutStatusResult> {
+    const action: RecoveryAction = "continue-signout";
+    const operation = acquireRecovery(action, options);
+    const snapshot = getCsrfTokenSnapshot();
+
+    try {
+      if (!hasSufficientOriginalIdentity(options.expectedIdentity)) {
+        throw recoveryError(operation, snapshot, {
+          action,
+          phase: "admission",
+          error: new ApiError(
+            "conflict",
+            "The original sign-out account could not be verified.",
+          ),
+          classification: "identity-unavailable",
+          partialAuthentication: false,
+          dispatchMayHaveStarted: false,
+          clearToken: false,
+        });
+      }
+
+      let currentUser: MeResponse;
+      try {
+        currentUser = await api.getCurrentUser({
+          signal: operation.signal,
+          timeoutMs: options.timeoutMs,
+        });
+        operation.assertCurrent();
+      } catch (error) {
+        if (operation.signal.aborted) {
+          throw recoveryCancellation(
+            operation,
+            snapshot,
+            action,
+            "current-user",
+            false,
+            false,
+          );
+        }
+        const apiError = normalizeError(error);
+        if (apiError.status === 401) {
+          return {
+            action,
+            operationId: operation.id,
+            status: "confirmed-invalid-session",
+          };
+        }
+        throw recoveryError(operation, snapshot, {
+          action,
+          phase: "current-user",
+          error: apiError,
+          classification: "recoverable-failure",
+          partialAuthentication: false,
+          dispatchMayHaveStarted: false,
+        });
+      }
+
+      if (!identityMatches(options.expectedIdentity, currentUser.user)) {
+        throw recoveryError(operation, snapshot, {
+          action,
+          phase: "identity",
+          error: apiInvalidResponseError(),
+          classification: "identity-mismatch",
+          partialAuthentication: true,
+          dispatchMayHaveStarted: false,
+        });
+      }
+
+      try {
+        const csrfResponse = await api.refreshCsrf({
+          signal: operation.signal,
+          timeoutMs: options.timeoutMs,
+        });
+        operation.assertCurrent();
+        commitCsrfToken(operation, csrfResponse.csrf_token);
+      } catch (error) {
+        if (operation.signal.aborted) {
+          throw recoveryCancellation(
+            operation,
+            snapshot,
+            action,
+            "csrf",
+            true,
+            false,
+          );
+        }
+        const apiError = normalizeError(error);
+        throw recoveryError(operation, snapshot, {
+          action,
+          phase: "csrf",
+          error: apiError,
+          classification:
+            apiError.status === 401
+              ? "confirmed-unauthenticated"
+              : "partial-authentication",
+          partialAuthentication: true,
+          dispatchMayHaveStarted: false,
+        });
+      }
+
+      try {
+        const result = await logout(options, operation);
+        return {
+          action,
+          operationId: operation.id,
+          status: "confirmed-signout",
+          response: result.response,
+        };
+      } catch (error) {
+        if (error instanceof LogoutOrchestrationError) {
+          throw new RecoveryOrchestrationError(error.apiError, {
+            action,
+            phase: "logout",
+            classification: error.classification,
+            partialAuthentication: true,
+            csrfReady: error.csrfReady,
+            dispatchMayHaveStarted: error.dispatchMayHaveStarted,
+          });
+        }
+        throw error;
+      }
+    } finally {
       operation.release();
     }
   }
@@ -732,6 +1298,9 @@ export function createLoginOrchestrator(
     login,
     restoreSession,
     logout,
+    recoverAuthentication,
+    reconcileSignOut,
+    continueSignOut,
     dispose: () => coordinator.dispose(),
   };
 }

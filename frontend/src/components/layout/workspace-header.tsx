@@ -9,6 +9,7 @@ import { getNavigationItemForPath } from "./navigation-config";
 import { usePrototypeState } from "./prototype-state";
 import {
   canNavigateAfterSignOut,
+  getSignOutRecoveryPresentation,
   signOutFailureMessage,
 } from "./workspace-signout";
 import {
@@ -24,7 +25,13 @@ export function WorkspaceHeader({
   onMenu: () => void;
 }) {
   const { demoMode } = usePrototypeState();
-  const { logout, state, status } = useAuth();
+  const {
+    continueSignOut,
+    logout,
+    reconcileSignOut,
+    state,
+    status,
+  } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const currentItem = getNavigationItemForPath(pathname);
@@ -36,18 +43,32 @@ export function WorkspaceHeader({
     feedbackRef.current = element;
   };
   const [logoutError, setLogoutError] = useState<unknown>();
+  const [signOutRecoveryPending, setSignOutRecoveryPending] = useState(false);
+  const [signOutRecoveryError, setSignOutRecoveryError] = useState<string>();
   const logoutUnresolved =
     state.status === "recoverable-error" &&
     state.source === "logout" &&
     state.signOutRequested;
   const confirmedSignOutPending =
     getSignOutIntent()?.status === "confirmed";
+  const signOutRecoveryActive =
+    state.status === "recovering" && state.recovery.source === "logout";
+  const signOutRecoveryPresentation = logoutUnresolved
+    ? getSignOutRecoveryPresentation(
+        state.reconciliationStatus,
+        state.recoveryClassification,
+      )
+    : undefined;
   const signOutBlocked =
-    status === "logging-out" || logoutUnresolved || confirmedSignOutPending;
+    status === "logging-out" ||
+    logoutUnresolved ||
+    signOutRecoveryActive ||
+    confirmedSignOutPending;
   const canSignOut =
     status === "authenticated" ||
     status === "logging-out" ||
-    logoutUnresolved;
+    logoutUnresolved ||
+    signOutRecoveryActive;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -70,10 +91,10 @@ export function WorkspaceHeader({
   }, [router]);
 
   useEffect(() => {
-    if (status === "logging-out" || logoutUnresolved) {
+    if (status === "logging-out" || logoutUnresolved || signOutRecoveryActive) {
       feedbackRef.current?.focus();
     }
-  }, [logoutUnresolved, status]);
+  }, [logoutUnresolved, signOutRecoveryActive, status]);
 
   async function handleSignOut(): Promise<void> {
     if (
@@ -119,6 +140,57 @@ export function WorkspaceHeader({
     }
   }
 
+  async function handleCheckSignOutStatus(): Promise<void> {
+    if (
+      !mountedRef.current ||
+      signOutRecoveryPending ||
+      !logoutUnresolved ||
+      signOutRecoveryActive
+    ) {
+      return;
+    }
+
+    setSignOutRecoveryError(undefined);
+    setSignOutRecoveryPending(true);
+    try {
+      await reconcileSignOut();
+    } catch {
+      if (mountedRef.current) {
+        setSignOutRecoveryError(
+          "Sign-out status could not be checked. Please try again.",
+        );
+      }
+    } finally {
+      if (mountedRef.current) setSignOutRecoveryPending(false);
+    }
+  }
+
+  async function handleContinueSignOut(): Promise<void> {
+    if (
+      !mountedRef.current ||
+      signOutRecoveryPending ||
+      !logoutUnresolved ||
+      state.reconciliationStatus !== "active-session" ||
+      signOutRecoveryActive
+    ) {
+      return;
+    }
+
+    setSignOutRecoveryError(undefined);
+    setSignOutRecoveryPending(true);
+    try {
+      await continueSignOut();
+    } catch {
+      if (mountedRef.current) {
+        setSignOutRecoveryError(
+          "Sign out could not be completed. Please try again.",
+        );
+      }
+    } finally {
+      if (mountedRef.current) setSignOutRecoveryPending(false);
+    }
+  }
+
   const signOutMessage = logoutError ?? (logoutUnresolved ? state.error : undefined);
   const signOutFeedback = signOutMessage
     ? signOutFailureMessage(signOutMessage)
@@ -156,18 +228,63 @@ export function WorkspaceHeader({
           </div>
         </div>
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-          {signOutMessage ? (
+          {signOutMessage || signOutRecoveryPresentation ? (
             <div
               ref={setFeedbackRef}
               role="alert"
               tabIndex={-1}
               className="sr-only max-w-[250px] text-right text-xs leading-4 text-danger sm:not-sr-only sm:block"
             >
-              <span className="block font-medium">{signOutFeedback?.heading}</span>
-              <span className="block">{signOutFeedback?.description}</span>
+              <span className="block font-medium">
+                {signOutRecoveryPresentation?.heading ?? signOutFeedback?.heading}
+              </span>
+              <span className="block">
+                {signOutRecoveryError ??
+                  signOutRecoveryPresentation?.description ??
+                  signOutFeedback?.description}
+              </span>
             </div>
           ) : null}
-          {status === "logging-out" || confirmedSignOutPending ? (
+          {signOutRecoveryPresentation ? (
+            <div className="flex items-center gap-2">
+              {signOutRecoveryPresentation.primaryAction ===
+              "continue-signout" ? (
+                <button
+                  type="button"
+                  onClick={() => void handleContinueSignOut()}
+                  disabled={signOutRecoveryPending || signOutRecoveryActive}
+                  className="inline-flex h-10 items-center rounded-md bg-accent px-3 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {signOutRecoveryPending ? "Continuing…" : "Continue sign out"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleCheckSignOutStatus()}
+                  disabled={signOutRecoveryPending || signOutRecoveryActive}
+                  className="inline-flex h-10 items-center rounded-md bg-accent px-3 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {signOutRecoveryPending
+                    ? "Checking…"
+                    : "Check sign-out status"}
+                </button>
+              )}
+              {signOutRecoveryPresentation.secondaryAction ===
+              "check-status" ? (
+                <button
+                  type="button"
+                  onClick={() => void handleCheckSignOutStatus()}
+                  disabled={signOutRecoveryPending || signOutRecoveryActive}
+                  className="inline-flex h-10 items-center rounded-md border border-control-border bg-white px-3 text-xs font-medium text-foreground transition-colors hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Check sign-out status
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {status === "logging-out" ||
+          signOutRecoveryActive ||
+          confirmedSignOutPending ? (
             <span
               ref={setFeedbackRef}
               role="status"
@@ -182,7 +299,11 @@ export function WorkspaceHeader({
             <button
               type="button"
               onClick={() => void handleSignOut()}
-              disabled={status === "logging-out" || logoutUnresolved}
+                disabled={
+                  status === "logging-out" ||
+                  logoutUnresolved ||
+                  signOutRecoveryActive
+                }
               aria-label={
                 status === "logging-out"
                   ? "Signing out"
@@ -195,7 +316,9 @@ export function WorkspaceHeader({
             >
               <LogOut size={17} strokeWidth={1.75} aria-hidden="true" />
               <span className="hidden sm:inline">
-                {status === "logging-out" || confirmedSignOutPending
+                {status === "logging-out" ||
+                signOutRecoveryActive ||
+                confirmedSignOutPending
                   ? "Signing out…"
                   : "Sign out"}
               </span>

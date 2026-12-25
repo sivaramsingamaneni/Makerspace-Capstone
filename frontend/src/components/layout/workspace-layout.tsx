@@ -18,6 +18,8 @@ function WorkspaceFrame({
   const { state, status } = useAuth();
   const signOutBlocked =
     status === "logging-out" ||
+    (state.status === "recovering" &&
+      state.recovery.source === "logout") ||
     getSignOutIntent()?.status === "confirmed" ||
     (state.status === "recoverable-error" &&
       state.source === "logout" &&

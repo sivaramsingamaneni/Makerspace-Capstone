@@ -101,6 +101,10 @@ describe("login orchestration", () => {
     expect(result.session.roles).toEqual(["admin"]);
     expect(result.session.permissions).toEqual(["inventory.read"]);
     expect(result.session.csrfReady).toBe(true);
+    expect(result.expectedIdentity).toEqual({
+      userId: loginUser.id,
+      email: loginUser.email,
+    });
     orchestrator.dispose();
   });
 
@@ -191,6 +195,42 @@ describe("login orchestration", () => {
         }),
       ).rejects.toMatchObject({ apiError: error });
     }
+  });
+
+  it("retains only normalized expected identity metadata after partial login", async () => {
+    const api = apiStubs();
+    api.getCurrentUser.mockRejectedValue(
+      new ApiError("network", "The API could not be reached."),
+    );
+    const orchestrator = createLoginOrchestrator(api);
+
+    await expect(
+      orchestrator.login({
+        email: " User@Example.com ",
+        password: "synthetic-password",
+      }),
+    ).rejects.toMatchObject({
+      expectedIdentity: {
+        userId: loginUser.id,
+        email: loginUser.email,
+      },
+    });
+
+    const rejectedApi = apiStubs();
+    rejectedApi.login.mockRejectedValue(
+      new ApiError("network", "The API could not be reached."),
+    );
+    const rejected = createLoginOrchestrator(rejectedApi);
+    await expect(
+      rejected.login({
+        email: " Unknown@Example.com ",
+        password: "synthetic-password",
+      }),
+    ).rejects.toMatchObject({
+      expectedIdentity: {
+        email: "unknown@example.com",
+      },
+    });
   });
 
   it("clears a pre-existing token on uncertain login failure but preserves it on rejection", async () => {
@@ -1016,6 +1056,266 @@ describe("login orchestration", () => {
         classification: "cancelled",
       });
       expect(getCsrfToken()).toBeNull();
+    });
+  });
+
+  describe("session recovery", () => {
+    it("recovers an authenticated session only after /me and CSRF succeed", async () => {
+      const api = apiStubs();
+      clearCsrfToken();
+      const orchestrator = createLoginOrchestrator(api);
+
+      const result = await orchestrator.recoverAuthentication();
+
+      expect(result.action).toBe("authenticate");
+      expect(result.session).toMatchObject({
+        user: meUser,
+        roles: ["admin"],
+        permissions: ["inventory.read"],
+        csrfReady: true,
+      });
+      expect(api.login).not.toHaveBeenCalled();
+      expect(api.getCurrentUser).toHaveBeenCalledTimes(1);
+      expect(api.refreshCsrf).toHaveBeenCalledTimes(1);
+      expect(getCsrfToken()).toBe(token);
+    });
+
+    it("classifies recovery HTTP 401 as confirmed unauthenticated", async () => {
+      const api = apiStubs();
+      api.getCurrentUser.mockRejectedValue(
+        new ApiError("unauthorized", "Authentication is required.", {
+          status: 401,
+        }),
+      );
+      const orchestrator = createLoginOrchestrator(api);
+
+      await expect(orchestrator.recoverAuthentication()).rejects.toMatchObject({
+        classification: "confirmed-unauthenticated",
+        phase: "current-user",
+      });
+      expect(api.refreshCsrf).not.toHaveBeenCalled();
+    });
+
+    it("preserves known expected identity constraints", async () => {
+      const api = apiStubs();
+      const orchestrator = createLoginOrchestrator(api);
+
+      await expect(
+        orchestrator.recoverAuthentication({
+          expectedIdentity: { email: "other@example.com" },
+        }),
+      ).rejects.toMatchObject({
+        classification: "identity-mismatch",
+        phase: "identity",
+      });
+      expect(api.refreshCsrf).not.toHaveBeenCalled();
+
+      await expect(
+        orchestrator.recoverAuthentication({
+          expectedIdentity: { email: loginUser.email },
+        }),
+      ).resolves.toMatchObject({ action: "authenticate" });
+    });
+
+    it("supports recovery without inventing unavailable identity metadata", async () => {
+      const api = apiStubs();
+      const orchestrator = createLoginOrchestrator(api);
+
+      await expect(orchestrator.recoverAuthentication()).resolves.toMatchObject({
+        session: { user: meUser },
+      });
+      expect(api.login).not.toHaveBeenCalled();
+    });
+
+    it("excludes duplicate recovery and releases after completion", async () => {
+      const api = apiStubs();
+      let resolveMe: (value: MeResponse) => void = () => undefined;
+      api.getCurrentUser.mockImplementation(
+        () =>
+          new Promise<MeResponse>((resolve) => {
+            resolveMe = resolve;
+          }),
+      );
+      const orchestrator = createLoginOrchestrator(api);
+      const first = orchestrator.recoverAuthentication();
+
+      await Promise.resolve();
+      expect(api.getCurrentUser).toHaveBeenCalledTimes(1);
+      expect(orchestrator.isActive()).toBe(true);
+      const second = orchestrator.recoverAuthentication();
+      await Promise.resolve();
+      expect(api.getCurrentUser).toHaveBeenCalledTimes(1);
+      await expect(second).rejects.toMatchObject({
+        classification: "operation-conflict",
+      });
+      resolveMe(meResponse());
+      await first;
+      api.getCurrentUser.mockResolvedValue(meResponse());
+      await expect(orchestrator.recoverAuthentication()).resolves.toMatchObject({
+        action: "authenticate",
+      });
+    });
+
+    describe("sign-out reconciliation", () => {
+      it("returns only sign-out status for an active session", async () => {
+        const api = apiStubs();
+        const orchestrator = createLoginOrchestrator(api);
+
+        await expect(
+          orchestrator.reconcileSignOut({
+            expectedIdentity: { userId: loginUser.id, email: loginUser.email },
+          }),
+        ).resolves.toEqual({
+          action: "reconcile-signout",
+          operationId: expect.any(Number),
+          status: "active-session",
+        });
+        expect(api.refreshCsrf).not.toHaveBeenCalled();
+        expect(api.logout).not.toHaveBeenCalled();
+      });
+
+      it("does not authorize continuation when the original identity is unavailable", async () => {
+        const api = apiStubs();
+        const orchestrator = createLoginOrchestrator(api);
+
+        await expect(orchestrator.reconcileSignOut()).resolves.toMatchObject({
+          status: "active-session-unverified",
+        });
+        expect(api.refreshCsrf).not.toHaveBeenCalled();
+        expect(api.logout).not.toHaveBeenCalled();
+
+        await expect(orchestrator.continueSignOut()).rejects.toMatchObject({
+          classification: "identity-unavailable",
+          phase: "admission",
+        });
+        expect(api.getCurrentUser).toHaveBeenCalledTimes(1);
+        expect(api.refreshCsrf).not.toHaveBeenCalled();
+        expect(api.logout).not.toHaveBeenCalled();
+      });
+
+      it("confirms invalid sign-out sessions from HTTP 401", async () => {
+        const api = apiStubs();
+        api.getCurrentUser.mockRejectedValue(
+          new ApiError("unauthorized", "Authentication is required.", {
+            status: 401,
+          }),
+        );
+        const orchestrator = createLoginOrchestrator(api);
+
+        await expect(orchestrator.reconcileSignOut()).resolves.toMatchObject({
+          action: "reconcile-signout",
+          status: "confirmed-invalid-session",
+        });
+        expect(api.refreshCsrf).not.toHaveBeenCalled();
+        expect(api.logout).not.toHaveBeenCalled();
+      });
+
+      it("keeps identity mismatch and uncertainty non-authenticated", async () => {
+        const api = apiStubs();
+        api.getCurrentUser.mockRejectedValue(
+          new ApiError("network", "The API could not be reached."),
+        );
+        const orchestrator = createLoginOrchestrator(api);
+
+        await expect(orchestrator.reconcileSignOut()).rejects.toMatchObject({
+          classification: "recoverable-failure",
+        });
+        expect(api.logout).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("explicit sign-out continuation", () => {
+      it("does not mutate an already-invalid session", async () => {
+        const api = apiStubs();
+        api.getCurrentUser.mockRejectedValue(
+          new ApiError("unauthorized", "Authentication is required.", {
+            status: 401,
+          }),
+        );
+        const orchestrator = createLoginOrchestrator(api);
+
+        await expect(
+          orchestrator.continueSignOut({
+            expectedIdentity: { userId: loginUser.id, email: loginUser.email },
+          }),
+        ).resolves.toMatchObject({
+          action: "continue-signout",
+          status: "confirmed-invalid-session",
+        });
+        expect(api.refreshCsrf).not.toHaveBeenCalled();
+        expect(api.logout).not.toHaveBeenCalled();
+      });
+
+      it("refreshes CSRF and logs out an explicitly authorized active session", async () => {
+        const api = apiStubs();
+        const orchestrator = createLoginOrchestrator(api);
+
+        await expect(
+          orchestrator.continueSignOut({
+            expectedIdentity: { userId: loginUser.id, email: loginUser.email },
+          }),
+        ).resolves.toMatchObject({
+          action: "continue-signout",
+          status: "confirmed-signout",
+        });
+        expect(api.getCurrentUser).toHaveBeenCalledTimes(1);
+        expect(api.refreshCsrf).toHaveBeenCalledTimes(1);
+        expect(api.logout).toHaveBeenCalledTimes(1);
+        expect(getCsrfToken()).toBeNull();
+      });
+
+      it("preserves identity mismatch without dispatching logout", async () => {
+        const api = apiStubs();
+        const orchestrator = createLoginOrchestrator(api);
+
+        await expect(
+          orchestrator.continueSignOut({
+            expectedIdentity: { userId: "11111111-1111-1111-1111-111111111111" },
+          }),
+        ).rejects.toMatchObject({
+          classification: "identity-mismatch",
+        });
+        expect(api.refreshCsrf).not.toHaveBeenCalled();
+        expect(api.logout).not.toHaveBeenCalled();
+      });
+
+      it("uses bounded CSRF retry without nested coordinator acquisition", async () => {
+        const api = apiStubs();
+        api.logout.mockRejectedValueOnce(
+          new ApiError("csrf", "The CSRF token is invalid or expired.", {
+            status: 403,
+          }),
+        );
+        const orchestrator = createLoginOrchestrator(api);
+
+        await expect(
+          orchestrator.continueSignOut({
+            expectedIdentity: { userId: loginUser.id, email: loginUser.email },
+          }),
+        ).resolves.toMatchObject({
+          status: "confirmed-signout",
+        });
+        expect(api.refreshCsrf).toHaveBeenCalledTimes(2);
+        expect(api.logout).toHaveBeenCalledTimes(2);
+      });
+
+      it("preserves uncertain mutation outcomes", async () => {
+        const api = apiStubs();
+        api.logout.mockRejectedValue(
+          new ApiError("network", "The API could not be reached."),
+        );
+        const orchestrator = createLoginOrchestrator(api);
+
+        await expect(
+          orchestrator.continueSignOut({
+            expectedIdentity: { userId: loginUser.id, email: loginUser.email },
+          }),
+        ).rejects.toMatchObject({
+          action: "continue-signout",
+          classification: "uncertain-outcome",
+          dispatchMayHaveStarted: true,
+        });
+      });
     });
   });
 });

@@ -4,6 +4,56 @@ import {
 
 export type SignOutNavigationDecision = "navigate" | "stay";
 
+export type SignOutRecoveryPresentation = {
+  heading: string;
+  description: string;
+  primaryAction: "check-status" | "continue-signout";
+  secondaryAction?: "check-status";
+};
+
+export function getSignOutRecoveryPresentation(
+  reconciliationStatus?: "active-session" | "active-session-unverified",
+  recoveryClassification?: "identity-mismatch" | "identity-unavailable",
+): SignOutRecoveryPresentation {
+  if (recoveryClassification === "identity-mismatch") {
+    return {
+      heading: "Session identity changed",
+      description:
+        "The current session does not match the original account. Sign out remains unresolved.",
+      primaryAction: "check-status",
+    };
+  }
+
+  if (
+    reconciliationStatus === "active-session-unverified" ||
+    recoveryClassification === "identity-unavailable"
+  ) {
+    return {
+      heading: "Unable to verify original account",
+      description:
+        "An active session was detected, but we couldn't verify that it belongs to the original account. Sign out remains unresolved.",
+      primaryAction: "check-status",
+    };
+  }
+
+  if (reconciliationStatus === "active-session") {
+    return {
+      heading: "Your session is still active",
+      description:
+        "Your previous sign-out attempt has not ended the current session.",
+      primaryAction: "continue-signout",
+      secondaryAction: "check-status",
+    };
+  }
+
+  return {
+    heading: "Sign out could not be confirmed",
+    description:
+      "We couldn't confirm that your session has ended. Your workspace remains locked while we resolve this.",
+    primaryAction: "check-status",
+  };
+}
+
 export function getSignOutNavigationDecision(
   outcome: unknown,
 ): SignOutNavigationDecision {

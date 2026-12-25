@@ -3,6 +3,7 @@ import { ApiError } from "@/lib/api/errors";
 import { LogoutOrchestrationError } from "@/lib/auth/auth-orchestration";
 import {
   canNavigateAfterSignOut,
+  getSignOutRecoveryPresentation,
   getSignOutNavigationDecision,
   signOutFailureMessage,
 } from "./workspace-signout";
@@ -87,5 +88,41 @@ describe("workspace sign-out behavior", () => {
     );
     expect(message.heading).toBe("Sign out could not be confirmed");
     expect(message.description).not.toContain("backend secret");
+  });
+
+  it("selects read-only status checking before active-session confirmation", () => {
+    expect(getSignOutRecoveryPresentation()).toEqual({
+      heading: "Sign out could not be confirmed",
+      description:
+        "We couldn't confirm that your session has ended. Your workspace remains locked while we resolve this.",
+      primaryAction: "check-status",
+    });
+    expect(
+      getSignOutRecoveryPresentation(undefined, "identity-mismatch"),
+    ).toMatchObject({
+      heading: "Session identity changed",
+      primaryAction: "check-status",
+    });
+  });
+
+  it("requires a deliberate continuation only for an active session", () => {
+    expect(getSignOutRecoveryPresentation("active-session")).toEqual({
+      heading: "Your session is still active",
+      description:
+        "Your previous sign-out attempt has not ended the current session.",
+      primaryAction: "continue-signout",
+      secondaryAction: "check-status",
+    });
+  });
+
+  it("keeps continuation unavailable when the original account is unverified", () => {
+    expect(
+      getSignOutRecoveryPresentation("active-session-unverified"),
+    ).toEqual({
+      heading: "Unable to verify original account",
+      description:
+        "An active session was detected, but we couldn't verify that it belongs to the original account. Sign out remains unresolved.",
+      primaryAction: "check-status",
+    });
   });
 });

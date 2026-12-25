@@ -5,6 +5,7 @@ export type AuthPresentation =
   | "initializing"
   | "login"
   | "logging-out"
+  | "recovering"
   | "authenticated"
   | "recoverable-error";
 
@@ -13,9 +14,15 @@ export type RestorationMessage = {
   description: string;
 };
 
+export type RecoveryActionMessage = {
+  label: string;
+  description: string;
+};
+
 export function getAuthPresentation(state: AuthState): AuthPresentation {
   if (state.status === "initializing") return "initializing";
   if (state.status === "logging-out") return "logging-out";
+  if (state.status === "recovering") return "recovering";
   if (state.status === "authenticated") return "authenticated";
   if (state.status === "recoverable-error") return "recoverable-error";
   return "login";
@@ -25,6 +32,7 @@ export function restorationMessage(
   error: ApiError,
   partialAuthentication: boolean,
   source: "restoration" | "login" | "logout" = "restoration",
+  recoveryClassification?: "identity-mismatch" | "identity-unavailable",
 ): RestorationMessage {
   if (source === "logout") {
     return {
@@ -35,18 +43,32 @@ export function restorationMessage(
   }
 
   if (source === "login") {
+    if (recoveryClassification === "identity-mismatch") {
+      return {
+        heading: "Session identity changed",
+        description:
+          "The current session does not match the account you attempted to sign in with.",
+      };
+    }
+    if (recoveryClassification === "identity-unavailable") {
+      return {
+        heading: "Unable to verify original account",
+        description:
+          "An active session was detected, but we couldn't verify that it belongs to the original account. Sign out remains unresolved.",
+      };
+    }
     return {
-      heading: "Authentication could not be confirmed",
+      heading: "Sign-in needs verification",
       description:
-        "Authentication could not be confirmed. Session recovery is not available yet.",
+        "Your sign-in may have completed. Check your session before trying to sign in again.",
     };
   }
 
   if (partialAuthentication) {
     return {
-      heading: "Session verification incomplete",
+      heading: "Unable to check your session",
       description:
-        "We couldn't complete the security verification required to access your workspace.",
+        "We couldn't verify your session. Check your connection and try again.",
     };
   }
 
@@ -54,7 +76,7 @@ export function restorationMessage(
     return {
       heading: "Unable to verify your session",
       description:
-        "We couldn't connect to your workspace securely. Check your connection and reload the page.",
+        "We couldn't verify your session. Check your connection and try again.",
     };
   }
 
@@ -62,13 +84,29 @@ export function restorationMessage(
     return {
       heading: "Unable to verify your session",
       description:
-        "The workspace service is temporarily unavailable. Check your connection and reload the page.",
+        "The workspace service is temporarily unavailable. Check your connection and try again.",
     };
   }
 
   return {
     heading: "Unable to verify your session",
     description:
-      "We couldn't verify your workspace session. Check your connection and reload the page.",
+      "We couldn't verify your session. Check your connection and try again.",
   };
+}
+
+export function recoveryActionMessage(
+  source: "restoration" | "login",
+): RecoveryActionMessage {
+  return source === "login"
+    ? {
+        label: "Check session status",
+        description:
+          "Check your current session without submitting your credentials again.",
+      }
+    : {
+        label: "Check session again",
+        description:
+          "Check your current session without reloading the page.",
+      };
 }

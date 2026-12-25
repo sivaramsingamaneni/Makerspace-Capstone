@@ -67,4 +67,47 @@ describe("runtime sign-out intent", () => {
     expect(clearSignOutIntent(intent.id)).toBe(true);
     expect(getSignOutIntent()).toBeUndefined();
   });
+
+  it("preserves expected identity through unresolved outcomes", () => {
+    const intent = beginSignOutIntent({
+      userId: "user-1",
+      email: "user@example.com",
+    });
+
+    recordSignOutOutcome(intent.id, {
+      status: "unresolved",
+      classification: "uncertain-outcome",
+      error: new ApiError("network", "safe"),
+    });
+
+    expect(getSignOutIntent()).toMatchObject({
+      id: intent.id,
+      status: "unresolved",
+      expectedIdentity: {
+        userId: "user-1",
+        email: "user@example.com",
+      },
+    });
+  });
+
+  it("rejects conflicting identity updates without changing the intent", () => {
+    const intent = beginSignOutIntent({
+      userId: "user-1",
+      email: "user@example.com",
+    });
+
+    expect(
+      recordSignOutOutcome(intent.id, {
+        status: "unresolved",
+        expectedIdentity: { userId: "user-2" },
+      }),
+    ).toBe(false);
+    expect(getSignOutIntent()).toMatchObject({
+      status: "pending",
+      expectedIdentity: {
+        userId: "user-1",
+        email: "user@example.com",
+      },
+    });
+  });
 });

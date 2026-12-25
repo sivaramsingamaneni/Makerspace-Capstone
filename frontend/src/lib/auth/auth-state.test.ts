@@ -3,6 +3,7 @@ import {
   classifyAuthFailure,
   getLoginAdmission,
   getLogoutAdmission,
+  getRecoveryAdmission,
   hasPermissionForState,
   hasRoleForState,
   INITIAL_AUTH_STATE,
@@ -158,6 +159,92 @@ describe("authentication state helpers", () => {
     expect(getLoginAdmission(unauthenticated, false, true)).toBe(
       "recovery-required",
     );
+  });
+
+  it("admits recovery only from its matching recoverable context", () => {
+    const restorationFailure = {
+      status: "recoverable-error" as const,
+      session: null,
+      error: new ApiError("network", "safe"),
+      partialAuthentication: false,
+      csrfReady: false,
+      source: "restoration" as const,
+      signOutRequested: false,
+    };
+    const logoutFailure = {
+      ...restorationFailure,
+      source: "logout" as const,
+      signOutRequested: true,
+      expectedIdentity: {
+        userId: "user-1",
+        email: "user@example.com",
+      },
+    };
+
+    expect(
+      getRecoveryAdmission(
+        restorationFailure,
+        false,
+        undefined,
+        "authenticate",
+      ),
+    ).toBe("allowed");
+    expect(
+      getRecoveryAdmission(restorationFailure, false, "unresolved", "authenticate"),
+    ).toBe("sign-out-required");
+    expect(
+      getRecoveryAdmission(logoutFailure, false, "unresolved", "authenticate"),
+    ).toBe("sign-out-required");
+    expect(
+      getRecoveryAdmission(logoutFailure, false, "unresolved", "reconcile-signout"),
+    ).toBe("allowed");
+    expect(
+      getRecoveryAdmission(
+        { ...logoutFailure, reconciliationStatus: "active-session" },
+        false,
+        "unresolved",
+        "continue-signout",
+      ),
+    ).toBe("allowed");
+    expect(
+      getRecoveryAdmission(logoutFailure, false, "unresolved", "continue-signout"),
+    ).toBe("incompatible-state");
+    expect(
+      getRecoveryAdmission(logoutFailure, true, "unresolved", "continue-signout"),
+    ).toBe("operation-in-progress");
+    expect(
+      getRecoveryAdmission(
+        {
+          ...logoutFailure,
+          expectedIdentity: { email: "user@example.com" },
+          reconciliationStatus: "active-session",
+        },
+        false,
+        "unresolved",
+        "continue-signout",
+      ),
+    ).toBe("incompatible-state");
+  });
+
+  it("keeps recovering state non-authenticated and blocks all admissions", () => {
+    const recovering = {
+      status: "recovering" as const,
+      session: null,
+      error: null,
+      recovery: {
+        source: "logout" as const,
+        action: "reconcile-signout" as const,
+        partialAuthentication: false,
+      },
+    };
+
+    expect(getLoginAdmission(recovering, false)).toBe("operation-in-progress");
+    expect(getLogoutAdmission(recovering, false)).toBe("operation-in-progress");
+    expect(
+      getRecoveryAdmission(recovering, false, "unresolved", "reconcile-signout"),
+    ).toBe("operation-in-progress");
+    expect(hasRoleForState(recovering, "admin")).toBe(false);
+    expect(hasPermissionForState(recovering, "inventory.read")).toBe(false);
   });
 
   it("admit logout only from an authenticated state", () => {

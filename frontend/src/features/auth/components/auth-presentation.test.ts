@@ -3,6 +3,7 @@ import { ApiError } from "@/lib/api/errors";
 import { INITIAL_AUTH_STATE, type AuthState } from "@/lib/auth/auth-state";
 import {
   getAuthPresentation,
+  recoveryActionMessage,
   restorationMessage,
 } from "./auth-presentation";
 
@@ -34,6 +35,21 @@ describe("authentication presentation selection", () => {
         error: null,
       }),
     ).toBe("logging-out");
+  });
+
+  it("keeps active recovery separate from the login form", () => {
+    expect(
+      getAuthPresentation({
+        status: "recovering",
+        session: null,
+        error: null,
+        recovery: {
+          source: "restoration",
+          action: "authenticate",
+          partialAuthentication: false,
+        },
+      }),
+    ).toBe("recovering");
   });
 
   it("selects login only after confirmed unauthenticated state", () => {
@@ -77,7 +93,7 @@ describe("authentication presentation selection", () => {
   it("maps connection, service and partial-verification guidance safely", () => {
     expect(
       restorationMessage(new ApiError("network", "secret"), false).description,
-    ).toContain("Check your connection and reload");
+    ).toContain("Check your connection and try again");
     expect(
       restorationMessage(
         new ApiError("server", "secret", { status: 503 }),
@@ -90,17 +106,33 @@ describe("authentication presentation selection", () => {
         true,
       ),
     ).toEqual({
-      heading: "Session verification incomplete",
+      heading: "Unable to check your session",
       description:
-        "We couldn't complete the security verification required to access your workspace.",
+        "We couldn't verify your session. Check your connection and try again.",
     });
     expect(
       restorationMessage(new ApiError("network", "secret"), false, "login"),
     ).toEqual({
-      heading: "Authentication could not be confirmed",
+      heading: "Sign-in needs verification",
       description:
-        "Authentication could not be confirmed. Session recovery is not available yet.",
+        "Your sign-in may have completed. Check your session before trying to sign in again.",
     });
+    expect(
+      restorationMessage(
+        new ApiError("invalid-response", "secret"),
+        true,
+        "login",
+        "identity-mismatch",
+      ),
+    ).toEqual({
+      heading: "Session identity changed",
+      description:
+        "The current session does not match the account you attempted to sign in with.",
+    });
+    expect(recoveryActionMessage("restoration").label).toBe(
+      "Check session again",
+    );
+    expect(recoveryActionMessage("login").label).toBe("Check session status");
     expect(
       restorationMessage(new ApiError("invalid-response", "backend-secret"), false)
         .description,
