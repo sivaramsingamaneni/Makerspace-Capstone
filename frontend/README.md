@@ -1,16 +1,120 @@
-# Frontend
+# Makerspace V2 — Frontend
 
-This directory is reserved for the Makerspace V2 web application.
+Web application for **Makerspace V2**, an integrated resource planning and operations management system for makerspaces. It provides the user interface for managing workflows such as inventory visibility, project planning, resource requests, allocations/returns, machine bookings, damage reports, maintenance, notifications, audit logs, and reporting.
 
-## Planned Stack
+## Technology Stack
 
-- **Framework:** Next.js (React)
-- **Language:** TypeScript
+- **Framework:** Next.js 16 (App Router)
+- **UI Library:** React 19
+- **Language:** TypeScript 5 (`strict` mode, `@/*` → `./src/*`)
+- **Styling:** Tailwind CSS 4 (`@tailwindcss/postcss`) with Makerspace Studio semantic tokens
+- **UI Utilities:** `lucide-react` (stroke width `1.75`) and `clsx`
+- **Linting:** ESLint 9 (`eslint-config-next`)
+- **Package Manager:** npm
+
+## Design System
+
+All visual, typography, color, frosted glass, accessibility, demo-state, and anti-pattern guidelines are documented in [`DESIGN.md`](./DESIGN.md) (**Makerspace Studio**). Read `DESIGN.md` before building or modifying UI components.
 
 ## Ownership
 
 - **Primary Owner:** Developer 2 (Apple Silicon MacBook Air — Frontend and UI/UX)
 
-## Status
+## Prerequisites
 
-Placeholder directory for repository initialization. Next.js has not been initialized yet.
+- **Node.js** 22 LTS or newer (verified locally on Node.js `v25.8.2`)
+- **npm** 10+ (verified locally on npm `11.11.1`)
+
+## Setup & Installation
+
+Install dependencies from the repository root or inside `frontend/`:
+
+```bash
+cd frontend
+npm ci
+```
+
+## Development Commands
+
+Run these commands inside `frontend/`:
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Start the local development server at `http://localhost:3000` |
+| `npm run lint` | Run ESLint checks |
+| `npm run typecheck` | Run TypeScript type checking (`tsc --noEmit`) |
+| `npm run build` | Create an optimized production build |
+| `npm run start` | Serve the production build locally |
+
+## Folder Structure
+
+```text
+frontend/
+├── .gitignore            # Ignores TypeScript incremental build cache (*.tsbuildinfo)
+├── AGENTS.md             # Next.js 16 agent rules + Makerspace Studio DESIGN.md reference
+├── DESIGN.md             # Makerspace Studio design system and a11y spec
+├── eslint.config.mjs     # ESLint 9 flat configuration for Next.js & TypeScript
+├── next.config.ts        # Next.js configuration
+├── package.json          # Project metadata, scripts, and dependencies
+├── package-lock.json     # Locked dependency tree for reproducible installs
+├── postcss.config.mjs    # Tailwind CSS v4 PostCSS plugin configuration
+├── tsconfig.json         # TypeScript compiler options and @/* path alias
+└── src/
+    ├── app/
+    │   ├── (workspace)/
+    │   │   ├── layout.tsx    # Reusable workspace route-group layout
+    │   │   └── page.tsx      # Overview route at /
+    │   │   ├── inventory/    # Inventory skeleton
+    │   │   ├── requests/     # Requests skeleton
+    │   │   ├── allocations/  # Allocations and returns skeleton
+    │   │   ├── bookings/     # Bookings skeleton
+    │   │   ├── projects/     # Projects skeleton
+    │   │   ├── maintenance/  # Maintenance skeleton
+    │   │   ├── damage-reports/
+    │   │   ├── notifications/
+    │   │   ├── admin/        # Users, roles, and audit log skeletons
+    │   │   ├── reports/
+    │   │   ├── knowledge/
+    │   │   └── profile/
+    │   ├── not-found.tsx     # Invalid-route experience
+    │   ├── globals.css       # Tailwind CSS v4 entry and Studio tokens
+    │   └── layout.tsx        # Root App Router layout and metadata
+    ├── components/
+    │   ├── layout/           # Workspace shell, navigation, and page skeletons
+    │   └── prototype/        # Overview, demo data, component preview
+    └── ...
+```
+
+## Current Status
+
+The frontend foundation and Makerspace Studio tokens (`globals.css`, `.studio-glass` utility, root layout alignment, and Lucide icons) are initialized and verified. The visual prototype includes an inset application workspace, a reusable workspace route-group shell, empty/populated demo states, and component preview. Functional route skeletons now exist for the documented operational modules, with API integration and business workflows remaining pending.
+
+### Workspace routes
+
+| Route | Module | Status |
+| --- | --- | --- |
+| `/` | Overview | Approved prototype |
+| `/inventory` | Inventory | Frontend skeleton; backend-supported |
+| `/projects` | Projects | Frontend skeleton; backend-supported |
+| `/requests` | Requests | Frontend skeleton; backend-supported |
+| `/allocations` | Allocations & returns | Frontend skeleton; backend-supported |
+| `/bookings` | Bookings | Frontend skeleton; backend-supported |
+| `/maintenance` | Maintenance | Frontend skeleton; backend-supported |
+| `/damage-reports` | Damage reports | Frontend skeleton; backend-supported |
+| `/notifications` | Notifications | Frontend skeleton; backend-supported |
+| `/admin/users` | User management | Frontend skeleton; backend-supported |
+| `/admin/roles` | Role management | Frontend skeleton; backend-supported |
+| `/admin/audit-logs` | Audit logs | Frontend skeleton; backend-supported |
+| `/reports` | Reports and analytics | Frontend skeleton; backend-supported |
+| `/profile` | User profile | Frontend skeleton; backend-supported |
+| `/knowledge` | Knowledge assistant | Planned placeholder; no documented API route |
+
+Routes establish structure only. They do not perform authentication,
+authorization, API calls, mutations, or permission filtering.
+
+### Pending Integration
+
+- **Backend API client:** Not yet implemented. All calls will target the FastAPI backend under `/api/v1` (see [`docs/handoff/frontend-integration-handoff.md`](../docs/handoff/frontend-integration-handoff.md)).
+- **Authentication & CSRF:** Not yet implemented. The backend uses `HttpOnly` opaque session cookies (`credentials: "include"`), a synchronizer `X-CSRF-Token` header held in memory, and strict `Origin` validation.
+- **CORS Alignment:** Backend `ALLOWED_ORIGINS` currently defaults to port `5173` (Vite). Before browser-based integration, update the backend environment configuration to allow `http://localhost:3000` and `http://127.0.0.1:3000` (or configure an appropriate proxy).
+- **Feature Modules:** Auth views, profile, notifications, inventory, projects, requests, allocations/returns, bookings, damage reports, maintenance, admin users/RBAC, audit logs, and dashboard reports are pending.
