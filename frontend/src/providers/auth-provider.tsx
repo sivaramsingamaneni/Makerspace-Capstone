@@ -16,12 +16,14 @@ import { ApiError } from "@/lib/api/errors";
 import {
   createLoginOrchestrator,
   LoginOrchestrationError,
+  LogoutOrchestrationError,
   RestorationOrchestrationError,
 } from "@/lib/auth/auth-orchestration";
 import {
   AuthFailureError,
   classifyAuthFailure,
   getLoginAdmission,
+  getLogoutAdmission,
   hasPermissionForState,
   hasRoleForState,
   INITIAL_AUTH_STATE,
@@ -33,6 +35,12 @@ import {
   trackAuthenticationWorkflow,
   waitForAuthenticationWorkflow,
 } from "./auth-workflow-handoff";
+import {
+  beginSignOutIntent,
+  getSignOutIntent,
+  recordSignOutOutcome,
+} from "./auth-signout-intent";
+import type { LogoutOrchestrationResult } from "@/lib/auth/auth-orchestration";
 
 type AuthContextValue = {
   state: AuthState;
@@ -48,12 +56,16 @@ type AuthContextValue = {
     credentials: LoginRequest,
     options?: AuthRequestOptions,
   ) => Promise<AuthSession>;
+  logout: (
+    options?: AuthRequestOptions,
+  ) => Promise<LogoutOrchestrationResult>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 function errorFromUnknown(error: unknown): ApiError {
   if (error instanceof LoginOrchestrationError) return error.apiError;
+  if (error instanceof LogoutOrchestrationError) return error.apiError;
   if (error instanceof RestorationOrchestrationError) return error.apiError;
   if (error instanceof ApiError) return error;
   return new ApiError(
@@ -90,6 +102,39 @@ export function AuthProvider({
         !mountedRef.current ||
         lifecycleGeneration !== lifecycleGenerationRef.current
       ) {
+        return;
+      }
+
+      const signOutIntent = getSignOutIntent();
+      if (signOutIntent?.status === "pending") {
+        commitState({
+          status: "logging-out",
+          session: null,
+          error: null,
+        });
+        return;
+      }
+      if (signOutIntent?.status === "confirmed") {
+        commitState({
+          status: "unauthenticated",
+          session: null,
+          error: null,
+          checked: true,
+        });
+        return;
+      }
+      if (signOutIntent?.status === "unresolved") {
+        commitState({
+          status: "recoverable-error",
+          session: null,
+          error:
+            signOutIntent.error ??
+            new ApiError("unknown", "Sign out could not be confirmed."),
+          partialAuthentication: false,
+          csrfReady: false,
+          source: "logout",
+          signOutRequested: true,
+        });
         return;
       }
 
@@ -137,11 +182,12 @@ export function AuthProvider({
           status: "recoverable-error",
           session: null,
           error: normalizedError,
-          partialAuthentication:
-            restorationError?.partialAuthentication ?? false,
-          csrfReady: restorationError?.csrfReady ?? false,
-          source: "restoration",
-        });
+            partialAuthentication:
+              restorationError?.partialAuthentication ?? false,
+            csrfReady: restorationError?.csrfReady ?? false,
+            source: "restoration",
+            signOutRequested: false,
+          });
       }
     })();
 
@@ -162,6 +208,7 @@ export function AuthProvider({
       const admission = getLoginAdmission(
         stateRef.current,
         orchestrator.isActive(),
+        getSignOutIntent()?.status !== undefined,
       );
 
       if (admission !== "allowed") {
@@ -226,6 +273,7 @@ export function AuthProvider({
                   orchestrationError?.partialAuthentication ?? false,
                 csrfReady: orchestrationError?.csrfReady ?? false,
                 source: "login",
+                signOutRequested: false,
               });
             } else {
               commitState({
@@ -250,6 +298,110 @@ export function AuthProvider({
     [orchestrator],
   );
 
+  const logout = useCallback(
+    (options: AuthRequestOptions = {}): Promise<LogoutOrchestrationResult> => {
+      const currentIntent = getSignOutIntent();
+      const admission = getLogoutAdmission(
+        stateRef.current,
+        orchestrator.isActive(),
+        currentIntent?.status,
+      );
+
+      if (admission !== "allowed") {
+        throw new LogoutOrchestrationError(
+          new ApiError(
+            "conflict",
+            admission === "sign-out-unresolved"
+              ? "Sign out remains unresolved."
+              : "Sign out is not available in the current authentication state.",
+          ),
+          {
+            phase: "admission",
+            classification: "operation-conflict",
+            dispatchMayHaveStarted: false,
+            csrfReady: false,
+          },
+        );
+      }
+
+      const intent = beginSignOutIntent();
+      const operationGeneration = ++operationGenerationRef.current;
+      commitState({
+        status: "logging-out",
+        session: null,
+        error: null,
+      });
+
+      const logoutWorkflow = (async () => {
+        try {
+          const result = await orchestrator.logout(options);
+          recordSignOutOutcome(intent.id, { status: "confirmed" });
+
+          const isCurrentLifecycle =
+            mountedRef.current &&
+            operationGeneration === operationGenerationRef.current;
+          if (isCurrentLifecycle) {
+            commitState({
+              status: "unauthenticated",
+              session: null,
+              error: null,
+              checked: true,
+            });
+          }
+          return result;
+        } catch (error) {
+          const normalizedError = errorFromUnknown(error);
+          const logoutError =
+            error instanceof LogoutOrchestrationError ? error : undefined;
+          if (logoutError?.classification === "confirmed-invalid-session") {
+            recordSignOutOutcome(intent.id, { status: "confirmed" });
+            const isCurrentLifecycle =
+              mountedRef.current &&
+              operationGeneration === operationGenerationRef.current;
+            if (isCurrentLifecycle) {
+              commitState({
+                status: "unauthenticated",
+                session: null,
+                error: null,
+                checked: true,
+              });
+            }
+            throw error;
+          }
+
+          recordSignOutOutcome(intent.id, {
+            status: "unresolved",
+            classification:
+              logoutError?.classification ?? "uncertain-outcome",
+            error: normalizedError,
+            dispatchMayHaveStarted:
+              logoutError?.dispatchMayHaveStarted ?? true,
+          });
+
+          if (
+            mountedRef.current &&
+            operationGeneration === operationGenerationRef.current
+          ) {
+            commitState({
+              status: "recoverable-error",
+              session: null,
+              error: normalizedError,
+              partialAuthentication: false,
+              csrfReady: false,
+              source: "logout",
+              signOutRequested: true,
+            });
+          }
+          throw error;
+        }
+      })();
+
+      trackAuthenticationWorkflow(logoutWorkflow);
+      return logoutWorkflow;
+    },
+    [orchestrator],
+  );
+
   const contextValue = useMemo<AuthContextValue>(() => {
     const session = state.status === "authenticated" ? state.session : null;
 
@@ -261,13 +413,16 @@ export function AuthProvider({
       roles: session?.roles ?? [],
       permissions: session?.permissions ?? [],
       isLoading:
-        state.status === "initializing" || state.status === "authenticating",
+        state.status === "initializing" ||
+        state.status === "authenticating" ||
+        state.status === "logging-out",
       hasRole: (role: string) => hasRoleForState(state, role),
       hasPermission: (permission: string) =>
         hasPermissionForState(state, permission),
       login,
+      logout,
     };
-  }, [login, state]);
+  }, [login, logout, state]);
 
   return (
     <AuthContext.Provider value={contextValue}>

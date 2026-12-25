@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createLoginOrchestrator,
   LoginOrchestrationError,
+  LogoutOrchestrationError,
   RestorationOrchestrationError,
 } from "./auth-orchestration";
 import { clearCsrfToken, getCsrfToken, setCsrfToken } from "./csrf-store";
@@ -9,6 +10,7 @@ import { ApiError } from "../api/errors";
 import type {
   LoginRequest,
   LoginResponse,
+  LogoutResponse,
   MeResponse,
 } from "@/types/auth";
 import type { AuthRequestOptions } from "../api/auth";
@@ -64,6 +66,12 @@ function apiStubs() {
       void options;
       return { csrf_token: token };
     }),
+    logout: vi.fn(
+      async (options?: AuthRequestOptions): Promise<LogoutResponse> => {
+        void options;
+        return { detail: "Logged out." };
+      },
+    ),
   };
 }
 
@@ -701,6 +709,313 @@ describe("login orchestration", () => {
       setCsrfToken(newer);
       result.invalidateCsrf();
       expect(getCsrfToken()).toBe(newer);
+    });
+  });
+
+  describe("logout", () => {
+    it("confirms a valid logout and clears the memory-only CSRF token", async () => {
+      const api = apiStubs();
+      setCsrfToken(token);
+      const orchestrator = createLoginOrchestrator(api);
+
+      await expect(orchestrator.logout()).resolves.toMatchObject({
+        classification: "confirmed-logout",
+        response: { detail: "Logged out." },
+      });
+
+      expect(api.logout).toHaveBeenCalledTimes(1);
+      expect(getCsrfToken()).toBeNull();
+    });
+
+    it.each([
+      new ApiError("invalid-response", "The API returned an unexpected response.", {
+        status: 200,
+      }),
+      new ApiError("timeout", "The API request timed out.", { status: 200 }),
+    ])("treats reliable HTTP 200 as confirmed logout: %s", async (error) => {
+      const api = apiStubs();
+      api.logout.mockRejectedValue(error);
+      setCsrfToken(token);
+      const orchestrator = createLoginOrchestrator(api);
+
+      await expect(orchestrator.logout()).resolves.toMatchObject({
+        classification: "confirmed-logout",
+      });
+      expect(getCsrfToken()).toBeNull();
+    });
+
+    it.each([
+      new ApiError("unauthorized", "Authentication is required.", { status: 401 }),
+      new ApiError("invalid-response", "The API returned an unexpected response.", {
+        status: 401,
+      }),
+    ])("classifies HTTP 401 as an invalid session: %s", async (error) => {
+      const api = apiStubs();
+      api.logout.mockRejectedValue(error);
+      setCsrfToken(token);
+      const orchestrator = createLoginOrchestrator(api);
+
+      await expect(orchestrator.logout()).rejects.toMatchObject({
+        classification: "confirmed-invalid-session",
+        apiError: { status: 401 },
+        csrfReady: false,
+      });
+      expect(getCsrfToken()).toBeNull();
+    });
+
+    it("refreshes missing CSRF once and retries logout", async () => {
+      const api = apiStubs();
+      clearCsrfToken();
+      const replacement = "B".repeat(43);
+      api.refreshCsrf.mockResolvedValue({ csrf_token: replacement });
+      const orchestrator = createLoginOrchestrator(api);
+
+      await expect(orchestrator.logout()).resolves.toMatchObject({
+        classification: "confirmed-logout",
+      });
+      expect(api.refreshCsrf).toHaveBeenCalledTimes(1);
+      expect(api.logout).toHaveBeenCalledTimes(1);
+      expect(getCsrfToken()).toBeNull();
+    });
+
+    it("refreshes after one confirmed CSRF rejection and does not refresh again", async () => {
+      const api = apiStubs();
+      setCsrfToken(token);
+      api.logout
+        .mockRejectedValueOnce(
+          new ApiError("csrf", "The CSRF token is invalid or expired.", {
+            status: 403,
+          }),
+        )
+        .mockRejectedValueOnce(
+          new ApiError("csrf", "The CSRF token is invalid or expired.", {
+            status: 403,
+          }),
+        );
+      const orchestrator = createLoginOrchestrator(api);
+
+      await expect(orchestrator.logout()).rejects.toMatchObject({
+        classification: "confirmed-pre-mutation-rejection",
+      });
+      expect(api.refreshCsrf).toHaveBeenCalledTimes(1);
+      expect(api.logout).toHaveBeenCalledTimes(2);
+      expect(getCsrfToken()).toBeNull();
+    });
+
+    it("does not retry Origin or generic forbidden responses", async () => {
+      for (const error of [
+        new ApiError("forbidden", "The request origin is not allowed.", {
+          status: 403,
+        }),
+        new ApiError("forbidden", "The request is not permitted.", {
+          status: 403,
+        }),
+      ]) {
+        const api = apiStubs();
+        setCsrfToken(token);
+        api.logout.mockRejectedValue(error);
+        const orchestrator = createLoginOrchestrator(api);
+
+        await expect(orchestrator.logout()).rejects.toMatchObject({
+          classification:
+            error.message === "The request origin is not allowed."
+              ? "confirmed-pre-mutation-rejection"
+              : "uncertain-outcome",
+        });
+        expect(api.refreshCsrf).not.toHaveBeenCalled();
+        expect(api.logout).toHaveBeenCalledTimes(1);
+      }
+    });
+
+    it("classifies network, timeout and server failures as uncertain", async () => {
+      for (const error of [
+        new ApiError("network", "The API could not be reached."),
+        new ApiError("timeout", "The API request timed out."),
+        new ApiError("server", "The server could not complete the request.", {
+          status: 503,
+        }),
+      ]) {
+        const api = apiStubs();
+        setCsrfToken(token);
+        api.logout.mockRejectedValue(error);
+        const orchestrator = createLoginOrchestrator(api);
+
+        await expect(orchestrator.logout()).rejects.toMatchObject({
+          classification: "uncertain-outcome",
+        });
+        expect(getCsrfToken()).toBeNull();
+      }
+    });
+
+    it("classifies a refresh 401 as an invalid session", async () => {
+      const api = apiStubs();
+      clearCsrfToken();
+      api.refreshCsrf.mockRejectedValue(
+        new ApiError("unauthorized", "Authentication is required.", {
+          status: 401,
+        }),
+      );
+      const orchestrator = createLoginOrchestrator(api);
+
+      await expect(orchestrator.logout()).rejects.toMatchObject({
+        phase: "csrf",
+        classification: "confirmed-invalid-session",
+      });
+      expect(api.logout).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      new ApiError("network", "The API could not be reached."),
+      new ApiError("invalid-response", "The API returned an unexpected response.", {
+        status: 200,
+      }),
+    ])("does not claim success when CSRF refresh fails: %s", async (error) => {
+      const api = apiStubs();
+      clearCsrfToken();
+      api.refreshCsrf.mockRejectedValue(error);
+      const orchestrator = createLoginOrchestrator(api);
+
+      await expect(orchestrator.logout()).rejects.toMatchObject({
+        phase: "csrf",
+        classification: "uncertain-outcome",
+      });
+      expect(api.logout).not.toHaveBeenCalled();
+      expect(getCsrfToken()).toBeNull();
+    });
+
+    it("preserves the confirmed pre-mutation rejection when its refresh fails", async () => {
+      const api = apiStubs();
+      setCsrfToken(token);
+      api.logout.mockRejectedValue(
+        new ApiError("csrf", "The CSRF token is invalid or expired.", {
+          status: 403,
+        }),
+      );
+      api.refreshCsrf.mockRejectedValue(
+        new ApiError("network", "The API could not be reached."),
+      );
+      const orchestrator = createLoginOrchestrator(api);
+
+      await expect(orchestrator.logout()).rejects.toMatchObject({
+        phase: "csrf",
+        classification: "confirmed-pre-mutation-rejection",
+        apiError: { kind: "network" },
+      });
+      expect(api.logout).toHaveBeenCalledTimes(1);
+    });
+
+    it("cancels an active logout without retaining a usable CSRF token", async () => {
+      const api = apiStubs();
+      setCsrfToken(token);
+      let resolveLogout: (value: LogoutResponse) => void = () => undefined;
+      api.logout.mockImplementation(
+        () =>
+          new Promise<LogoutResponse>((resolve) => {
+            resolveLogout = resolve;
+          }),
+      );
+      const orchestrator = createLoginOrchestrator(api);
+      const controller = new AbortController();
+      const request = orchestrator.logout({ signal: controller.signal });
+
+      await Promise.resolve();
+      controller.abort();
+      resolveLogout({ detail: "Logged out." });
+
+      await expect(request).rejects.toMatchObject({
+        classification: "cancelled",
+        dispatchMayHaveStarted: true,
+      });
+      expect(getCsrfToken()).toBeNull();
+    });
+
+    it("clears a replacement CSRF token when cancellation follows refresh", async () => {
+      const api = apiStubs();
+      clearCsrfToken();
+      const replacement = "B".repeat(43);
+      api.refreshCsrf.mockResolvedValue({ csrf_token: replacement });
+      let resolveLogout: (value: LogoutResponse) => void = () => undefined;
+      api.logout.mockImplementation(
+        () =>
+          new Promise<LogoutResponse>((resolve) => {
+            resolveLogout = resolve;
+          }),
+      );
+      const orchestrator = createLoginOrchestrator(api);
+      const controller = new AbortController();
+      const request = orchestrator.logout({ signal: controller.signal });
+
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(getCsrfToken()).toBe(replacement);
+      controller.abort();
+      resolveLogout({ detail: "Logged out." });
+
+      await expect(request).rejects.toMatchObject({
+        classification: "cancelled",
+      });
+      expect(getCsrfToken()).toBeNull();
+    });
+
+    it("rejects duplicate and cross-kind operations without dispatching logout", async () => {
+      const api = apiStubs();
+      let resolveMe: (value: MeResponse) => void = () => undefined;
+      api.getCurrentUser.mockImplementation(
+        () =>
+          new Promise<MeResponse>((resolve) => {
+            resolveMe = resolve;
+          }),
+      );
+      const orchestrator = createLoginOrchestrator(api);
+      const restoration = orchestrator.restoreSession();
+
+      await expect(orchestrator.logout()).rejects.toMatchObject({
+        classification: "operation-conflict",
+      });
+      expect(api.logout).not.toHaveBeenCalled();
+
+      resolveMe(meResponse());
+      await restoration;
+    });
+
+    it("releases the logout lock after failure", async () => {
+      const api = apiStubs();
+      setCsrfToken(token);
+      api.logout.mockRejectedValueOnce(
+        new ApiError("network", "The API could not be reached."),
+      );
+      const orchestrator = createLoginOrchestrator(api);
+
+      await expect(orchestrator.logout()).rejects.toBeInstanceOf(
+        LogoutOrchestrationError,
+      );
+      api.logout.mockResolvedValueOnce({ detail: "Logged out." });
+      await expect(orchestrator.logout()).resolves.toMatchObject({
+        classification: "confirmed-logout",
+      });
+    });
+
+    it("does not publish a late logout result after disposal", async () => {
+      const api = apiStubs();
+      setCsrfToken(token);
+      let resolveLogout: (value: LogoutResponse) => void = () => undefined;
+      api.logout.mockImplementation(
+        () =>
+          new Promise<LogoutResponse>((resolve) => {
+            resolveLogout = resolve;
+          }),
+      );
+      const orchestrator = createLoginOrchestrator(api);
+      const request = orchestrator.logout();
+
+      await Promise.resolve();
+      orchestrator.dispose();
+      resolveLogout({ detail: "Logged out." });
+
+      await expect(request).rejects.toMatchObject({
+        classification: "cancelled",
+      });
+      expect(getCsrfToken()).toBeNull();
     });
   });
 });

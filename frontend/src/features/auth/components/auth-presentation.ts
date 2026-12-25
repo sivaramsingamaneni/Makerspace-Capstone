@@ -4,6 +4,7 @@ import type { AuthState } from "@/lib/auth/auth-state";
 export type AuthPresentation =
   | "initializing"
   | "login"
+  | "logging-out"
   | "authenticated"
   | "recoverable-error";
 
@@ -14,6 +15,7 @@ export type RestorationMessage = {
 
 export function getAuthPresentation(state: AuthState): AuthPresentation {
   if (state.status === "initializing") return "initializing";
+  if (state.status === "logging-out") return "logging-out";
   if (state.status === "authenticated") return "authenticated";
   if (state.status === "recoverable-error") return "recoverable-error";
   return "login";
@@ -22,8 +24,16 @@ export function getAuthPresentation(state: AuthState): AuthPresentation {
 export function restorationMessage(
   error: ApiError,
   partialAuthentication: boolean,
-  source: "restoration" | "login" = "restoration",
+  source: "restoration" | "login" | "logout" = "restoration",
 ): RestorationMessage {
+  if (source === "logout") {
+    return {
+      heading: "Sign out could not be confirmed",
+      description:
+        "We could not confirm that your session ended. Access remains blocked until sign out is resolved.",
+    };
+  }
+
   if (source === "login") {
     return {
       heading: "Authentication could not be confirmed",

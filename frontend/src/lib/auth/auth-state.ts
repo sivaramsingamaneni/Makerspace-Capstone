@@ -5,6 +5,7 @@ export type AuthStatus =
   | "initializing"
   | "unauthenticated"
   | "authenticating"
+  | "logging-out"
   | "authenticated"
   | "recoverable-error";
 
@@ -35,6 +36,11 @@ export type AuthState =
       error: null;
     }
   | {
+      status: "logging-out";
+      session: null;
+      error: null;
+    }
+  | {
       status: "authenticated";
       session: AuthSession;
       error: null;
@@ -45,7 +51,8 @@ export type AuthState =
       error: ApiError;
       partialAuthentication: boolean;
       csrfReady: boolean;
-      source: "restoration" | "login";
+      source: "restoration" | "login" | "logout";
+      signOutRequested: boolean;
     };
 
 export type AuthFailurePhase = "login" | "current-user" | "identity";
@@ -60,6 +67,12 @@ export type LoginAdmission =
   | "operation-in-progress"
   | "already-authenticated"
   | "recovery-required";
+
+export type LogoutAdmission =
+  | "allowed"
+  | "operation-in-progress"
+  | "not-authenticated"
+  | "sign-out-unresolved";
 
 export class AuthFailureError extends Error {
   readonly apiError: ApiError;
@@ -114,14 +127,18 @@ export function classifyAuthFailure(
 export function getLoginAdmission(
   state: AuthState,
   operationActive: boolean,
+  signOutIntentActive = false,
 ): LoginAdmission {
   if (
     operationActive ||
     state.status === "initializing" ||
-    state.status === "authenticating"
+    state.status === "authenticating" ||
+    state.status === "logging-out"
   ) {
     return "operation-in-progress";
   }
+
+  if (signOutIntentActive) return "recovery-required";
 
   if (state.status === "authenticated") {
     return "already-authenticated";
@@ -131,6 +148,26 @@ export function getLoginAdmission(
     return "recovery-required";
   }
 
+  return "allowed";
+}
+
+export function getLogoutAdmission(
+  state: AuthState,
+  operationActive: boolean,
+  signOutIntentStatus?: "pending" | "confirmed" | "unresolved",
+): LogoutAdmission {
+  if (
+    operationActive ||
+    state.status === "initializing" ||
+    state.status === "authenticating" ||
+    state.status === "logging-out" ||
+    signOutIntentStatus === "pending"
+  ) {
+    return "operation-in-progress";
+  }
+
+  if (signOutIntentStatus === "unresolved") return "sign-out-unresolved";
+  if (state.status !== "authenticated") return "not-authenticated";
   return "allowed";
 }
 

@@ -4,6 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { LoginRequest } from "@/types/auth";
 import { useAuth } from "@/providers/auth-provider";
+import {
+  clearSignOutIntent,
+  getSignOutIntent,
+} from "@/providers/auth-signout-intent";
 import { LoginForm } from "./login-form";
 import { loginErrorMessage } from "./login-error";
 import {
@@ -71,6 +75,11 @@ export function LoginScreen() {
   useEffect(() => {
     mountedRef.current = true;
 
+    const confirmedIntent = getSignOutIntent();
+    if (confirmedIntent?.status === "confirmed") {
+      clearSignOutIntent(confirmedIntent.id);
+    }
+
     if (status === "authenticated" && !navigationStartedRef.current) {
       navigationStartedRef.current = true;
       router.replace("/");
@@ -111,6 +120,16 @@ export function LoginScreen() {
       <AuthStatePanel
         heading="Checking your session"
         description="Please wait while we securely connect to your workspace."
+        loading
+      />
+    );
+  }
+
+  if (presentation === "logging-out") {
+    return (
+      <AuthStatePanel
+        heading="Signing out"
+        description="Please wait while we securely end your workspace session."
         loading
       />
     );

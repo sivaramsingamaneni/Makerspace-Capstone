@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { Sidebar } from "./sidebar";
 import { PrototypeStateProvider, usePrototypeState } from "./prototype-state";
 import { WorkspaceHeader } from "./workspace-header";
+import { useAuth } from "@/providers/auth-provider";
+import { getSignOutIntent } from "@/providers/auth-signout-intent";
 
 function WorkspaceFrame({
   children,
@@ -13,6 +15,13 @@ function WorkspaceFrame({
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const wasDrawerOpen = useRef(false);
   const { opaque } = usePrototypeState();
+  const { state, status } = useAuth();
+  const signOutBlocked =
+    status === "logging-out" ||
+    getSignOutIntent()?.status === "confirmed" ||
+    (state.status === "recoverable-error" &&
+      state.source === "logout" &&
+      state.signOutRequested);
 
   useEffect(() => {
     if (!drawerOpen && wasDrawerOpen.current) {
@@ -64,12 +73,16 @@ function WorkspaceFrame({
       className="min-h-screen bg-canvas p-2 sm:p-3"
     >
       <div className="flex min-h-[calc(100vh-16px)] overflow-hidden rounded-[16px] border border-border bg-navigation sm:min-h-[calc(100vh-24px)]">
-        <div className="hidden lg:block">
+         <div className="hidden lg:block" inert={signOutBlocked || undefined}>
           <Sidebar />
         </div>
 
-        {drawerOpen ? (
-          <div className="fixed inset-0 z-40 lg:hidden" role="presentation">
+         {drawerOpen && !signOutBlocked ? (
+           <div
+             className="fixed inset-0 z-40 lg:hidden"
+             role="presentation"
+             inert={signOutBlocked || undefined}
+           >
             <button
               type="button"
               onClick={() => setDrawerOpen(false)}
@@ -93,10 +106,28 @@ function WorkspaceFrame({
         <div className="min-w-0 flex-1 bg-surface lg:my-1 lg:mr-1 lg:overflow-hidden lg:rounded-[14px]">
           <WorkspaceHeader
             menuButtonRef={menuButtonRef}
-            onMenu={() => setDrawerOpen(true)}
+            onMenu={() => {
+              if (!signOutBlocked) setDrawerOpen(true);
+            }}
           />
-          <main className="mx-auto w-full max-w-[1440px] px-4 py-8 sm:px-6 lg:px-8">
+          <main
+            aria-busy={signOutBlocked}
+            inert={signOutBlocked || undefined}
+            className="relative mx-auto w-full max-w-[1440px] px-4 py-8 sm:px-6 lg:px-8"
+          >
             {children}
+            {signOutBlocked ? (
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 z-10 flex items-start justify-center bg-surface/70 pt-8 backdrop-blur-[1px]"
+              >
+                <p className="rounded-md border border-border bg-white px-4 py-3 text-sm font-medium text-foreground shadow-sm">
+                  {status === "logging-out"
+                    ? "Signing out…"
+                    : "Sign out could not be confirmed."}
+                </p>
+              </div>
+            ) : null}
           </main>
         </div>
       </div>

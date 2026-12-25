@@ -132,6 +132,7 @@ describe("authentication API functions", () => {
     vi.mocked(fetch).mockResolvedValue(response({ malformed: true }));
     await expect(logout()).rejects.toMatchObject({
       kind: "invalid-response",
+      status: 200,
     });
     expect(getCsrfToken()).toBe(token);
   });

@@ -17,12 +17,23 @@ function recoverable(
     partialAuthentication,
     csrfReady: false,
     source: "restoration",
+    signOutRequested: false,
   };
 }
 
 describe("authentication presentation selection", () => {
   it("keeps initialization separate from the login form", () => {
     expect(getAuthPresentation(INITIAL_AUTH_STATE)).toBe("initializing");
+  });
+
+  it("keeps active logout separate from the login form", () => {
+    expect(
+      getAuthPresentation({
+        status: "logging-out",
+        session: null,
+        error: null,
+      }),
+    ).toBe("logging-out");
   });
 
   it("selects login only after confirmed unauthenticated state", () => {
@@ -94,5 +105,12 @@ describe("authentication presentation selection", () => {
       restorationMessage(new ApiError("invalid-response", "backend-secret"), false)
         .description,
     ).not.toContain("backend-secret");
+    expect(
+      restorationMessage(
+        new ApiError("network", "secret"),
+        false,
+        "logout",
+      ).heading,
+    ).toBe("Sign out could not be confirmed");
   });
 });

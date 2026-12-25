@@ -6,6 +6,7 @@ import type {
   MeResponse,
 } from "@/types/auth";
 import { apiRequest, apiRequestWithStatus } from "./client";
+import { ApiError } from "./errors";
 import {
   validateCsrfTokenResponse,
   validateLoginResponse,
@@ -65,5 +66,17 @@ export async function logout(
       timeoutMs: options.timeoutMs,
     },
   );
-  return validateLogoutResponse(transportResponse.data);
+
+  try {
+    return validateLogoutResponse(transportResponse.data);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === undefined) {
+      throw new ApiError(error.kind, error.message, {
+        status: transportResponse.status,
+        details: error.details,
+        retryAfterSeconds: error.retryAfterSeconds,
+      });
+    }
+    throw error;
+  }
 }
