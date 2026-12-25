@@ -12,6 +12,11 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "alembic>=1.13",
     "pwdlib[argon2]>=0.2",
+    "python-multipart>=0.0.37",
+    "pypdf>=7.4.2",
+    "python-docx>=1.2.0",
+    "faiss-cpu>=1.16.1",
+    "numpy>=2.5.5",
 ]
 
 [dependency-groups]

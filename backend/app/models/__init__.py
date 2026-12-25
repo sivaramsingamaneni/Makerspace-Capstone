@@ -3,6 +3,7 @@
 from app.models.audit import AuditLog
 from app.models.bookings import BookingEvent, BookingExtension, MachineBooking
 from app.models.catalog import Category, Resource, ResourceAsset
+from app.models.documents import RagDocument, RagDocumentVersion
 from app.models.identity import Permission, Role, RolePermission, User, UserRole, UserSession
 from app.models.inventory import InventoryMovement
 from app.models.maintenance import DamageReport, MaintenanceRecord
@@ -30,6 +31,8 @@ __all__ = [
     "Project",
     "ProjectMember",
     "ProjectResource",
+    "RagDocument",
+    "RagDocumentVersion",
     "RequestReview",
     "Resource",
     "ResourceAllocation",

@@ -50,7 +50,9 @@ GRANT SELECT, INSERT, UPDATE ON TABLE
     public.project_members,
     public.project_resources,
     public.notifications,
-    public.user_sessions
+    public.user_sessions,
+    public.rag_documents,
+    public.rag_document_versions
 TO makerspace_v2_test_runtime;
 
 -- Narrow exception (Phase 7.4.2.2): user_roles is a hard-delete association table

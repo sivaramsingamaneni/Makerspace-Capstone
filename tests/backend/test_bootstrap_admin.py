@@ -9,8 +9,8 @@ from app.services.bootstrap import ALL_CANONICAL_PERMISSIONS
 
 
 def test_all_canonical_permissions_count_and_format() -> None:
-    assert len(ALL_CANONICAL_PERMISSIONS) == 23
-    assert len(set(ALL_CANONICAL_PERMISSIONS)) == 23
+    assert len(ALL_CANONICAL_PERMISSIONS) == 25
+    assert len(set(ALL_CANONICAL_PERMISSIONS)) == 25
     for code in ALL_CANONICAL_PERMISSIONS:
         assert "." in code
         assert ":" not in code

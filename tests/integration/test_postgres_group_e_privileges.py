@@ -140,7 +140,7 @@ def test_migration_owner_role_retains_privileges(pg_engine: Engine) -> None:
         db_user = conn.execute(text("SELECT current_user")).scalar_one()
         assert db_user == "makerspace_v2_test_user"
         rev = conn.execute(text("SELECT version_num FROM public.alembic_version")).scalar_one()
-        assert rev == "9a9a7e530518"
+        assert rev == "c4d19f2e8a10"
 
 
 def test_representative_workflows_succeed_under_runtime_role(

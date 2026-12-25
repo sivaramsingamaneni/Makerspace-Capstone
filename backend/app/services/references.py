@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.models.bookings import MachineBooking
 from app.models.catalog import Category, Resource, ResourceAsset
+from app.models.documents import RagDocument
 from app.models.identity import Permission, Role, User, UserSession
 from app.models.inventory import InventoryMovement
 from app.models.maintenance import DamageReport, MaintenanceRecord
@@ -33,6 +34,7 @@ ENTITY_MODEL_REGISTRY: dict[str, type[Any]] = {
     "maintenance_record": MaintenanceRecord,
     "permission": Permission,
     "project": Project,
+    "rag_document": RagDocument,
     "resource": Resource,
     "resource_allocation": ResourceAllocation,
     "resource_asset": ResourceAsset,

@@ -28,6 +28,9 @@ PERM_MAINTENANCE_MANAGE = "maintenance.manage"
 PERM_AUDIT_READ = "audit.read"
 PERM_REPORTS_READ = "reports.read"
 
+PERM_DOCUMENTS_READ = "documents.read"
+PERM_DOCUMENTS_MANAGE = "documents.manage"
+
 USER_RBAC_PERMISSIONS: tuple[str, ...] = (
     PERM_USERS_READ,
     PERM_USERS_CREATE,
@@ -64,6 +67,11 @@ OPERATIONS_PERMISSIONS: tuple[str, ...] = (
 REPORTING_PERMISSIONS: tuple[str, ...] = (
     PERM_AUDIT_READ,
     PERM_REPORTS_READ,
+)
+
+DOCUMENT_PERMISSIONS: tuple[str, ...] = (
+    PERM_DOCUMENTS_READ,
+    PERM_DOCUMENTS_MANAGE,
 )
 
 ADMIN_ACCESS_PERMISSIONS: frozenset[str] = frozenset(

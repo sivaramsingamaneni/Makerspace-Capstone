@@ -57,6 +57,29 @@ class Settings(BaseSettings):
     login_rate_limit_max_attempts: int = 5
     login_rate_limit_window_seconds: int = 900
 
+    # Local RAG document ingestion storage (git-ignored directory outside repo source)
+    rag_storage_dir: str = str(REPO_ROOT / "uploads" / "rag_documents")
+    rag_max_upload_bytes: int = 10 * 1024 * 1024  # 10 MiB
+
+    # Phase 9.2 local Ollama embeddings, chunking, and FAISS index settings
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_embed_model: str = "nomic-embed-text"
+    ollama_embed_dim: int = 768
+    ollama_timeout_seconds: float = 60.0
+    rag_chunk_size: int = 800
+    rag_chunk_overlap: int = 120
+    rag_embed_batch_size: int = 16
+    rag_index_dir: str = str(REPO_ROOT / "faiss_index")
+
+    # Phase 9.3 grounded RAG Q&A generation settings
+    ollama_gen_model: str = "qwen2.5:3b"
+    ollama_gen_timeout_seconds: float = 120.0
+    rag_qa_top_k: int = 4
+    rag_qa_max_context_chars: int = 4000
+    # Conservative cosine-similarity floor on L2-normalized nomic-embed-text vectors.
+    # Not a calibrated probability; tune against institutional evaluation data before production.
+    rag_qa_min_score: float = 0.35
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
         env_file_encoding="utf-8",

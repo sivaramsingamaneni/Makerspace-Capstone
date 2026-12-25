@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.permissions import (
     ADMIN_ACCESS_PERMISSIONS,
+    DOCUMENT_PERMISSIONS,
     OPERATIONS_PERMISSIONS,
     PROJECT_PERMISSIONS,
     REPORTING_PERMISSIONS,
@@ -28,6 +29,7 @@ ALL_CANONICAL_PERMISSIONS: tuple[str, ...] = tuple(
         | set(WORKFLOW_PERMISSIONS)
         | set(OPERATIONS_PERMISSIONS)
         | set(REPORTING_PERMISSIONS)
+        | set(DOCUMENT_PERMISSIONS)
     )
 )
 

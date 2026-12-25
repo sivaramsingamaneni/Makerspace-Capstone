@@ -4,11 +4,14 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.allocations import router as allocations_router
+from app.api.assistant import router as assistant_router
 from app.api.audit import router as audit_router
 from app.api.auth import router as auth_router
 from app.api.bookings import router as bookings_router
 from app.api.damage import router as damage_router
+from app.api.documents import router as documents_router
 from app.api.health import router as health_router
+from app.api.intelligence import router as intelligence_router
 from app.api.inventory import router as inventory_router
 from app.api.maintenance import router as maintenance_router
 from app.api.notifications import router as notifications_router
@@ -62,6 +65,9 @@ def create_app() -> FastAPI:
     application.include_router(notifications_router, prefix="/api/v1")
     application.include_router(audit_router, prefix="/api/v1")
     application.include_router(reports_router, prefix="/api/v1")
+    application.include_router(intelligence_router, prefix="/api/v1")
+    application.include_router(documents_router, prefix="/api/v1")
+    application.include_router(assistant_router, prefix="/api/v1")
     return application
 
 

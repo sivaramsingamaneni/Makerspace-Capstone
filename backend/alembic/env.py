@@ -28,16 +28,38 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
+def resolve_safe_v2_url(target: str | None, settings=None, configured_url: str | None = None):
+    """Resolve and validate the explicit Alembic target URL without silent defaults.
+
+    Accepts only ``target='test'`` or ``target='main'``. Never infers target from
+    ``sqlalchemy.url`` and rejects non-empty ``sqlalchemy.url`` overrides.
+    """
+    if configured_url is not None and configured_url.strip():
+        raise RuntimeError(
+            "Do not override 'sqlalchemy.url' in Alembic config. "
+            "Pass '-x target=test' or '-x target=main' instead."
+        )
+    if target is None or not str(target).strip():
+        raise RuntimeError(
+            "Explicit Alembic target required: pass '-x target=test' or '-x target=main'."
+        )
+    normalized = str(target).strip()
+    effective_settings = settings if settings is not None else get_settings()
+    if normalized == "main":
+        return validate_v2_database_target(effective_settings.database_url)
+    if normalized == "test":
+        return validate_v2_test_database_target(effective_settings.test_database_url)
+    raise RuntimeError(
+        f"Unsupported Alembic target argument: '{normalized}'. Expected 'test' or 'main'."
+    )
+
+
 def _get_safe_v2_url():
-    """Resolve and validate the V2 (or explicit test) PostgreSQL URL without printing secrets."""
-    settings = get_settings()
+    """Resolve and validate the explicit V2 target URL without printing secrets."""
     x_args = context.get_x_argument(as_dictionary=True)
     target = x_args.get("target")
-    if target is None:
-        return validate_v2_database_target(settings.database_url)
-    if target == "test":
-        return validate_v2_test_database_target(settings.test_database_url)
-    raise RuntimeError(f"Unsupported Alembic target argument: '{target}'.")
+    configured_url = config.get_main_option("sqlalchemy.url")
+    return resolve_safe_v2_url(target, configured_url=configured_url)
 
 
 def run_migrations_offline() -> None:
