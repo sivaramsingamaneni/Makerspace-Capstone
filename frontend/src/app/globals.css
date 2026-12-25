@@ -1,10 +1,139 @@
 @import "tailwindcss";
 
+/*
+ * Makerspace Studio — Source Design Tokens
+ * Source variables use the --studio-* prefix and are mapped into Tailwind v4
+ * theme variables below to avoid circular CSS variable references.
+ * Dark mode palette is deferred; swapping --studio-* values enables it later.
+ */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
+
+  /* Approved Makerspace Studio palette */
+  --studio-canvas: #edf1f6;
+  --studio-surface: #ffffff;
+  --studio-navigation: #edf1f6;
+  --studio-foreground: #1b2939;
+  --studio-accent: #345c85;
+  --studio-accent-foreground: #ffffff;
+  --studio-muted: #64748b;
+
+  /* Supporting accessibility and semantic tokens documented in DESIGN.md */
+  --studio-muted-strong: #526176;
+  --studio-border: #dce3eb;
+  --studio-control-border: #718096;
+  --studio-accent-soft: #e1eaf4;
+  --studio-selected: #e1eaf4;
+  --studio-accent-hover: #2c4f76;
+  --studio-success: #2f6b4f;
+  --studio-warning: #855a2a;
+  --studio-danger: #934b4b;
+  --studio-neutral: #526176;
+
+  /* Approved Frosted Glass material values (do not alter without team review) */
+  --studio-glass-bg: rgba(255, 255, 255, 0.3);
+  --studio-glass-blur: 10px;
+  --studio-glass-fallback-bg: #ffffff;
+  --studio-glass-border: #dce3eb;
+
+  /* Native system sans-serif stack */
+  --studio-font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  /* Restrained 4px-aligned border radii */
+  --studio-radius-sm: 0.375rem; /* 6px */
+  --studio-radius-md: 0.5rem;   /* 8px */
+  --studio-radius-lg: 0.75rem;  /* 12px */
 }
 
-body {
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
-    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+@theme inline {
+  --color-canvas: var(--studio-canvas);
+  --color-surface: var(--studio-surface);
+  --color-navigation: var(--studio-navigation);
+  --color-foreground: var(--studio-foreground);
+  --color-accent: var(--studio-accent);
+  --color-accent-foreground: var(--studio-accent-foreground);
+  --color-muted: var(--studio-muted);
+  --color-muted-strong: var(--studio-muted-strong);
+  --color-border: var(--studio-border);
+  --color-control-border: var(--studio-control-border);
+  --color-accent-soft: var(--studio-accent-soft);
+  --color-selected: var(--studio-selected);
+  --color-accent-hover: var(--studio-accent-hover);
+  --color-success: var(--studio-success);
+  --color-warning: var(--studio-warning);
+  --color-danger: var(--studio-danger);
+  --color-neutral: var(--studio-neutral);
+
+  --font-sans: var(--studio-font-sans);
+
+  --radius-studio-sm: var(--studio-radius-sm);
+  --radius-studio-md: var(--studio-radius-md);
+  --radius-studio-lg: var(--studio-radius-lg);
+}
+
+@layer base {
+  body {
+    background-color: var(--studio-canvas);
+    color: var(--studio-foreground);
+    font-family: var(--studio-font-sans);
+    font-size: 0.875rem;
+    line-height: 1.428571; /* 20px on 14px base */
+  }
+
+  /* Consistent, high-contrast keyboard focus indicators */
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--studio-accent);
+    outline-offset: 2px;
+  }
+}
+
+/*
+ * Standard CSS Frosted Glass surface utility.
+ * Apply only to sidebar, top navigation, floating toolbars, and selected dropdowns.
+ * Never apply element-level opacity or nest blurred surfaces inside each other.
+ */
+.studio-glass {
+  background-color: var(--studio-glass-fallback-bg);
+  border-color: var(--studio-glass-border);
+}
+
+@supports (backdrop-filter: blur(10px)) or (-webkit-backdrop-filter: blur(10px)) {
+  .studio-glass {
+    background-color: var(--studio-glass-bg);
+    -webkit-backdrop-filter: blur(var(--studio-glass-blur));
+    backdrop-filter: blur(var(--studio-glass-blur));
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .studio-glass {
+    background-color: var(--studio-glass-fallback-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Explicit opaque override for future user accessibility settings */
+.studio-glass-opaque,
+[data-transparency="opaque"] .studio-glass {
+  background-color: var(--studio-glass-fallback-bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Tabular numerals for operational quantities, stock balances, IDs, and metrics */
+.studio-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

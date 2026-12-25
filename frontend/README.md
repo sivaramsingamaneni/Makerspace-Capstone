@@ -7,9 +7,14 @@ Web application for **Makerspace V2**, an integrated resource planning and opera
 - **Framework:** Next.js 16 (App Router)
 - **UI Library:** React 19
 - **Language:** TypeScript 5 (`strict` mode, `@/*` → `./src/*`)
-- **Styling:** Tailwind CSS 4 (`@tailwindcss/postcss`)
+- **Styling:** Tailwind CSS 4 (`@tailwindcss/postcss`) with Makerspace Studio semantic tokens
+- **UI Utilities:** `lucide-react` (stroke width `1.75`) and `clsx`
 - **Linting:** ESLint 9 (`eslint-config-next`)
 - **Package Manager:** npm
+
+## Design System
+
+All visual, typography, color, frosted glass, accessibility, demo-state, and anti-pattern guidelines are documented in [`DESIGN.md`](./DESIGN.md) (**Makerspace Studio**). Read `DESIGN.md` before building or modifying UI components.
 
 ## Ownership
 
@@ -46,7 +51,8 @@ Run these commands inside `frontend/`:
 ```text
 frontend/
 ├── .gitignore            # Ignores TypeScript incremental build cache (*.tsbuildinfo)
-├── AGENTS.md             # Auto-generated Next.js 16 developer/agent guidance
+├── AGENTS.md             # Next.js 16 agent rules + Makerspace Studio DESIGN.md reference
+├── DESIGN.md             # Makerspace Studio design system and a11y spec
 ├── eslint.config.mjs     # ESLint 9 flat configuration for Next.js & TypeScript
 ├── next.config.ts        # Next.js configuration
 ├── package.json          # Project metadata, scripts, and dependencies
@@ -54,15 +60,57 @@ frontend/
 ├── postcss.config.mjs    # Tailwind CSS v4 PostCSS plugin configuration
 ├── tsconfig.json         # TypeScript compiler options and @/* path alias
 └── src/
-    └── app/
-        ├── globals.css   # Tailwind CSS v4 entry and base styles
-        ├── layout.tsx    # Root App Router layout and metadata
-        └── page.tsx      # Minimal starter home page
+    ├── app/
+    │   ├── (workspace)/
+    │   │   ├── layout.tsx    # Reusable workspace route-group layout
+    │   │   └── page.tsx      # Overview route at /
+    │   │   ├── inventory/    # Inventory skeleton
+    │   │   ├── requests/     # Requests skeleton
+    │   │   ├── allocations/  # Allocations and returns skeleton
+    │   │   ├── bookings/     # Bookings skeleton
+    │   │   ├── projects/     # Projects skeleton
+    │   │   ├── maintenance/  # Maintenance skeleton
+    │   │   ├── damage-reports/
+    │   │   ├── notifications/
+    │   │   ├── admin/        # Users, roles, and audit log skeletons
+    │   │   ├── reports/
+    │   │   ├── knowledge/
+    │   │   └── profile/
+    │   ├── not-found.tsx     # Invalid-route experience
+    │   ├── globals.css       # Tailwind CSS v4 entry and Studio tokens
+    │   └── layout.tsx        # Root App Router layout and metadata
+    ├── components/
+    │   ├── layout/           # Workspace shell, navigation, and page skeletons
+    │   └── prototype/        # Overview, demo data, component preview
+    └── ...
 ```
 
 ## Current Status
 
-The frontend foundation is initialized and verified (`lint`, `typecheck`, and production `build` all pass). Only the minimal starter shell is currently implemented.
+The frontend foundation and Makerspace Studio tokens (`globals.css`, `.studio-glass` utility, root layout alignment, and Lucide icons) are initialized and verified. The visual prototype includes an inset application workspace, a reusable workspace route-group shell, empty/populated demo states, and component preview. Functional route skeletons now exist for the documented operational modules, with API integration and business workflows remaining pending.
+
+### Workspace routes
+
+| Route | Module | Status |
+| --- | --- | --- |
+| `/` | Overview | Approved prototype |
+| `/inventory` | Inventory | Frontend skeleton; backend-supported |
+| `/projects` | Projects | Frontend skeleton; backend-supported |
+| `/requests` | Requests | Frontend skeleton; backend-supported |
+| `/allocations` | Allocations & returns | Frontend skeleton; backend-supported |
+| `/bookings` | Bookings | Frontend skeleton; backend-supported |
+| `/maintenance` | Maintenance | Frontend skeleton; backend-supported |
+| `/damage-reports` | Damage reports | Frontend skeleton; backend-supported |
+| `/notifications` | Notifications | Frontend skeleton; backend-supported |
+| `/admin/users` | User management | Frontend skeleton; backend-supported |
+| `/admin/roles` | Role management | Frontend skeleton; backend-supported |
+| `/admin/audit-logs` | Audit logs | Frontend skeleton; backend-supported |
+| `/reports` | Reports and analytics | Frontend skeleton; backend-supported |
+| `/profile` | User profile | Frontend skeleton; backend-supported |
+| `/knowledge` | Knowledge assistant | Planned placeholder; no documented API route |
+
+Routes establish structure only. They do not perform authentication,
+authorization, API calls, mutations, or permission filtering.
 
 ### Pending Integration
 
