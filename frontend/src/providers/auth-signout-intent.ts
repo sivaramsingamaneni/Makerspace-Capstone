@@ -102,6 +102,13 @@ export function requestSignOutNavigation(intentId: number): boolean {
   return true;
 }
 
+export function requestConfirmedSignOutNavigationRetry(intentId: number): boolean {
+  return (
+    currentIntent?.id === intentId &&
+    currentIntent.status === "confirmed"
+  );
+}
+
 export function resetSignOutIntentForTests(): void {
   currentIntent = undefined;
 }

@@ -67,6 +67,16 @@ export function getSignOutNavigationDecision(
   }
 
   if (
+    typeof outcome === "object" &&
+    outcome !== null &&
+    "status" in outcome &&
+    (outcome.status === "confirmed-invalid-session" ||
+      outcome.status === "confirmed-signout")
+  ) {
+    return "navigate";
+  }
+
+  if (
     outcome instanceof LogoutOrchestrationError &&
     outcome.classification === "confirmed-invalid-session"
   ) {

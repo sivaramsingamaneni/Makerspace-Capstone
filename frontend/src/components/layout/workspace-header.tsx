@@ -14,6 +14,7 @@ import {
 } from "./workspace-signout";
 import {
   getSignOutIntent,
+  requestConfirmedSignOutNavigationRetry,
   requestSignOutNavigation,
 } from "@/providers/auth-signout-intent";
 
@@ -96,6 +97,39 @@ export function WorkspaceHeader({
     }
   }, [logoutUnresolved, signOutRecoveryActive, status]);
 
+  function navigateAfterConfirmedSignOut(outcome: unknown): void {
+    if (
+      !canNavigateAfterSignOut(
+        outcome,
+        mountedRef.current,
+        navigationStartedRef.current,
+      )
+    ) {
+      return;
+    }
+
+    const confirmedIntent = getSignOutIntent();
+    if (
+      confirmedIntent?.status === "confirmed" &&
+      requestSignOutNavigation(confirmedIntent.id)
+    ) {
+      navigationStartedRef.current = true;
+      router.replace("/login");
+    }
+  }
+
+  function handleReturnToSignIn(): void {
+    if (!mountedRef.current) return;
+
+    const confirmedIntent = getSignOutIntent();
+    if (
+      confirmedIntent?.status === "confirmed" &&
+      requestConfirmedSignOutNavigationRetry(confirmedIntent.id)
+    ) {
+      router.replace("/login");
+    }
+  }
+
   async function handleSignOut(): Promise<void> {
     if (
       !mountedRef.current ||
@@ -108,35 +142,11 @@ export function WorkspaceHeader({
     setLogoutError(undefined);
     try {
       const result = await logout();
-      const confirmedIntent = getSignOutIntent();
-      if (
-        canNavigateAfterSignOut(
-          result,
-          mountedRef.current,
-          navigationStartedRef.current,
-        ) &&
-        confirmedIntent?.status === "confirmed" &&
-        requestSignOutNavigation(confirmedIntent.id)
-      ) {
-        navigationStartedRef.current = true;
-        router.replace("/login");
-      }
+      navigateAfterConfirmedSignOut(result);
     } catch (error) {
       if (!mountedRef.current) return;
       setLogoutError(error);
-      const confirmedIntent = getSignOutIntent();
-      if (
-        canNavigateAfterSignOut(
-          error,
-          mountedRef.current,
-          navigationStartedRef.current,
-        ) &&
-        confirmedIntent?.status === "confirmed" &&
-        requestSignOutNavigation(confirmedIntent.id)
-      ) {
-        navigationStartedRef.current = true;
-        router.replace("/login");
-      }
+      navigateAfterConfirmedSignOut(error);
     }
   }
 
@@ -153,7 +163,8 @@ export function WorkspaceHeader({
     setSignOutRecoveryError(undefined);
     setSignOutRecoveryPending(true);
     try {
-      await reconcileSignOut();
+      const result = await reconcileSignOut();
+      navigateAfterConfirmedSignOut(result);
     } catch {
       if (mountedRef.current) {
         setSignOutRecoveryError(
@@ -179,7 +190,8 @@ export function WorkspaceHeader({
     setSignOutRecoveryError(undefined);
     setSignOutRecoveryPending(true);
     try {
-      await continueSignOut();
+      const result = await continueSignOut();
+      navigateAfterConfirmedSignOut(result);
     } catch {
       if (mountedRef.current) {
         setSignOutRecoveryError(
@@ -228,7 +240,19 @@ export function WorkspaceHeader({
           </div>
         </div>
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-          {signOutMessage || signOutRecoveryPresentation ? (
+          {confirmedSignOutPending ? (
+            <div
+              ref={setFeedbackRef}
+              role="alert"
+              tabIndex={-1}
+              className="max-w-[250px] text-right text-xs leading-4 text-danger"
+            >
+              <span className="block font-medium">You&apos;re signed out.</span>
+              <span className="block">
+                Your session has ended. Return to the sign-in page to continue.
+              </span>
+            </div>
+          ) : signOutMessage || signOutRecoveryPresentation ? (
             <div
               ref={setFeedbackRef}
               role="alert"
@@ -244,6 +268,15 @@ export function WorkspaceHeader({
                   signOutFeedback?.description}
               </span>
             </div>
+          ) : null}
+          {confirmedSignOutPending ? (
+            <button
+              type="button"
+              onClick={handleReturnToSignIn}
+              className="inline-flex h-10 items-center rounded-md bg-accent px-3 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
+            >
+              Return to sign in
+            </button>
           ) : null}
           {signOutRecoveryPresentation ? (
             <div className="flex items-center gap-2">
@@ -282,9 +315,7 @@ export function WorkspaceHeader({
               ) : null}
             </div>
           ) : null}
-          {status === "logging-out" ||
-          signOutRecoveryActive ||
-          confirmedSignOutPending ? (
+          {status === "logging-out" || signOutRecoveryActive ? (
             <span
               ref={setFeedbackRef}
               role="status"
