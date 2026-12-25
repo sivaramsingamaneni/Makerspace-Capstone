@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { ApiError } from "@/lib/api/errors";
+import { INITIAL_AUTH_STATE, type AuthState } from "@/lib/auth/auth-state";
+import {
+  getAuthPresentation,
+  restorationMessage,
+} from "./auth-presentation";
+
+function recoverable(
+  error: ApiError,
+  partialAuthentication = false,
+): AuthState {
+  return {
+    status: "recoverable-error",
+    session: null,
+    error,
+    partialAuthentication,
+    csrfReady: false,
+    source: "restoration",
+  };
+}
+
+describe("authentication presentation selection", () => {
+  it("keeps initialization separate from the login form", () => {
+    expect(getAuthPresentation(INITIAL_AUTH_STATE)).toBe("initializing");
+  });
+
+  it("selects login only after confirmed unauthenticated state", () => {
+    expect(
+      getAuthPresentation({
+        status: "unauthenticated",
+        session: null,
+        error: null,
+        checked: true,
+      }),
+    ).toBe("login");
+  });
+
+  it("selects authenticated and recovery presentations", () => {
+    expect(
+      getAuthPresentation({
+        status: "authenticated",
+        session: {
+          user: {
+            id: "00000000-0000-0000-0000-000000000000",
+            email: "user@example.com",
+            full_name: "User",
+            is_active: true,
+          },
+          roles: [],
+          permissions: [],
+          idleExpiresAt: "2026-12-24T12:00:00+00:00",
+          absoluteExpiresAt: "2026-12-25T12:00:00+00:00",
+          csrfReady: true,
+        },
+        error: null,
+      }),
+    ).toBe("authenticated");
+    expect(
+      getAuthPresentation(
+        recoverable(new ApiError("forbidden", "safe", { status: 403 })),
+      ),
+    ).toBe("recoverable-error");
+  });
+
+  it("maps connection, service and partial-verification guidance safely", () => {
+    expect(
+      restorationMessage(new ApiError("network", "secret"), false).description,
+    ).toContain("Check your connection and reload");
+    expect(
+      restorationMessage(
+        new ApiError("server", "secret", { status: 503 }),
+        false,
+      ).description,
+    ).toContain("temporarily unavailable");
+    expect(
+      restorationMessage(
+        new ApiError("forbidden", "secret", { status: 403 }),
+        true,
+      ),
+    ).toEqual({
+      heading: "Session verification incomplete",
+      description:
+        "We couldn't complete the security verification required to access your workspace.",
+    });
+    expect(
+      restorationMessage(new ApiError("network", "secret"), false, "login"),
+    ).toEqual({
+      heading: "Authentication could not be confirmed",
+      description:
+        "Authentication could not be confirmed. Session recovery is not available yet.",
+    });
+    expect(
+      restorationMessage(new ApiError("invalid-response", "backend-secret"), false)
+        .description,
+    ).not.toContain("backend-secret");
+  });
+});

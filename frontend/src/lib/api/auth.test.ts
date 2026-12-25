@@ -49,7 +49,7 @@ describe("authentication API functions", () => {
     vi.unstubAllGlobals();
   });
 
-  it("logs in, sends credentials, and stores only validated CSRF data", async () => {
+  it("logs in and returns only validated CSRF data", async () => {
     vi.mocked(fetch).mockResolvedValue(response({
       user,
       csrf_token: token,
@@ -64,7 +64,7 @@ describe("authentication API functions", () => {
     expect(init?.method).toBe("POST");
     expect(init?.headers).not.toHaveProperty("X-CSRF-Token");
     expect(init?.body).toContain("synthetic-password");
-    expect(getCsrfToken()).toBe(token);
+    expect(getCsrfToken()).toBeNull();
   });
 
   it("does not store malformed login responses", async () => {
@@ -97,13 +97,13 @@ describe("authentication API functions", () => {
     expect(getCsrfToken()).toBe(token);
   });
 
-  it("replaces CSRF only after successful validation", async () => {
+  it("returns validated CSRF data without mutating memory", async () => {
     setCsrfToken(token);
     vi.mocked(fetch).mockResolvedValueOnce(
       response({ csrf_token: "B".repeat(43) }),
     );
     await refreshCsrf();
-    expect(getCsrfToken()).toBe("B".repeat(43));
+    expect(getCsrfToken()).toBe(token);
 
     vi.mocked(fetch).mockResolvedValueOnce(
       response({ csrf_token: "invalid" }),
@@ -111,38 +111,38 @@ describe("authentication API functions", () => {
     await expect(refreshCsrf()).rejects.toMatchObject({
       kind: "invalid-response",
     });
-    expect(getCsrfToken()).toBeNull();
+    expect(getCsrfToken()).toBe(token);
   });
 
-  it("clears CSRF on uncertain refresh outcomes", async () => {
+  it("preserves CSRF on uncertain refresh outcomes for the coordinator", async () => {
     setCsrfToken(token);
     vi.mocked(fetch).mockRejectedValue(new Error("synthetic network failure"));
 
     await expect(refreshCsrf()).rejects.toMatchObject({ kind: "network" });
-    expect(getCsrfToken()).toBeNull();
+    expect(getCsrfToken()).toBe(token);
   });
 
-  it("clears CSRF after successful or malformed logout responses", async () => {
+  it("returns successful or malformed logout responses without mutating CSRF", async () => {
     setCsrfToken(token);
     vi.mocked(fetch).mockResolvedValue(response({ detail: "Logged out." }));
     await logout();
-    expect(getCsrfToken()).toBeNull();
+    expect(getCsrfToken()).toBe(token);
 
     setCsrfToken(token);
     vi.mocked(fetch).mockResolvedValue(response({ malformed: true }));
     await expect(logout()).rejects.toMatchObject({
       kind: "invalid-response",
     });
-    expect(getCsrfToken()).toBeNull();
+    expect(getCsrfToken()).toBe(token);
   });
 
-  it("clears CSRF on logout 401 but preserves it for 403 and network failures", async () => {
+  it("preserves CSRF for logout 401, 403, and network failures", async () => {
     setCsrfToken(token);
     vi.mocked(fetch).mockResolvedValue(
       response({ detail: "Authentication required." }, 401),
     );
     await expect(logout()).rejects.toMatchObject({ status: 401 });
-    expect(getCsrfToken()).toBeNull();
+    expect(getCsrfToken()).toBe(token);
 
     setCsrfToken(token);
     vi.mocked(fetch).mockResolvedValue(
@@ -156,7 +156,7 @@ describe("authentication API functions", () => {
     expect(getCsrfToken()).toBe(token);
   });
 
-  it("clears CSRF when a confirmed logout response body cannot be consumed", async () => {
+  it("preserves CSRF when a confirmed logout response body cannot be consumed", async () => {
     setCsrfToken(token);
     vi.mocked(fetch).mockResolvedValue({
       ok: true,
@@ -169,10 +169,10 @@ describe("authentication API functions", () => {
       kind: "invalid-response",
       status: 200,
     });
-    expect(getCsrfToken()).toBeNull();
+    expect(getCsrfToken()).toBe(token);
   });
 
-  it("preserves CSRF for unreadable logout 403 and clears it for unreadable 401", async () => {
+  it("preserves CSRF for unreadable logout 403 and 401", async () => {
     setCsrfToken(token);
     vi.mocked(fetch).mockResolvedValue({
       ok: false,
@@ -196,7 +196,7 @@ describe("authentication API functions", () => {
       kind: "invalid-response",
       status: 401,
     });
-    expect(getCsrfToken()).toBeNull();
+    expect(getCsrfToken()).toBe(token);
   });
 
   it("preserves CSRF for unreadable pre-mutation 403 login and refresh responses", async () => {
@@ -229,7 +229,7 @@ describe("authentication API functions", () => {
     expect(getCsrfToken()).toBe(token);
   });
 
-  it("clears or preserves CSRF for post-header timeout and cancellation by status", async () => {
+  it("leaves CSRF ownership decisions to orchestration after post-header failures", async () => {
     setCsrfToken(token);
     vi.mocked(fetch).mockImplementation((_input, init) =>
       Promise.resolve({
@@ -246,7 +246,7 @@ describe("authentication API functions", () => {
       kind: "timeout",
       status: 200,
     });
-    expect(getCsrfToken()).toBeNull();
+    expect(getCsrfToken()).toBe(token);
 
     setCsrfToken(token);
     vi.mocked(fetch).mockImplementation((_input, init) =>
@@ -292,7 +292,7 @@ describe("authentication API functions", () => {
     expect(getCsrfToken()).toBe(token);
   });
 
-  it("clears CSRF when refresh times out but preserves it for a confirmed 403", async () => {
+  it("preserves CSRF when refresh times out or receives a confirmed 403", async () => {
     setCsrfToken(token);
     vi.mocked(fetch).mockImplementation(
       (_input, init) =>
@@ -304,7 +304,7 @@ describe("authentication API functions", () => {
     await expect(refreshCsrf({ timeoutMs: 1 })).rejects.toMatchObject({
       kind: "timeout",
     });
-    expect(getCsrfToken()).toBeNull();
+    expect(getCsrfToken()).toBe(token);
 
     setCsrfToken(token);
     vi.mocked(fetch).mockResolvedValue(
