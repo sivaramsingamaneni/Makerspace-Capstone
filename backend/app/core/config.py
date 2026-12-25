@@ -48,7 +48,12 @@ class Settings(BaseSettings):
     session_cookie_name: str = "ms_session"
     cookie_secure: bool | None = None
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
-    allowed_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    allowed_origins: list[str] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
     login_rate_limit_max_attempts: int = 5
     login_rate_limit_window_seconds: int = 900
 

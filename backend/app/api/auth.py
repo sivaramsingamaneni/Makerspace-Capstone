@@ -1,5 +1,7 @@
 """Authentication endpoints: login, logout, and current user identity (Phase 7.4.1.4)."""
 
+import hmac
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
@@ -12,7 +14,7 @@ from app.api.deps import (
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.rate_limit import login_rate_limiter
-from app.core.security import generate_opaque_token, hash_token
+from app.core.security import derive_csrf_token, hash_token
 from app.models.identity import User, UserSession
 from app.schemas.auth import (
     AuthUserResponse,
@@ -168,9 +170,17 @@ def refresh_csrf_token(
     db: Session = Depends(get_db),  # noqa: B008
     settings: Settings = Depends(get_settings),  # noqa: B008
 ) -> CsrfTokenResponse:
-    """Rotate and return a fresh CSRF token after page reload (hash-only in PostgreSQL)."""
+    """Return the session-bound synchronizer CSRF token without invalidating other tabs (F3)."""
     validate_origin_header(request, settings)
-    raw_csrf_token = generate_opaque_token(32)
-    user_session.csrf_token_hash = hash_token(raw_csrf_token)
+    raw_session_token = request.cookies.get(settings.effective_cookie_name)
+    if not raw_session_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+        )
+    raw_csrf_token = derive_csrf_token(raw_session_token)
+    derived_hash = hash_token(raw_csrf_token)
+    if not hmac.compare_digest(derived_hash, user_session.csrf_token_hash):
+        user_session.csrf_token_hash = derived_hash
     db.commit()
     return CsrfTokenResponse(csrf_token=raw_csrf_token)

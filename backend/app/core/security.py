@@ -2,6 +2,7 @@
 
 import contextlib
 import hashlib
+import hmac
 import secrets
 
 from pwdlib import PasswordHash
@@ -100,3 +101,25 @@ def hash_token(token: str) -> str:
     if not isinstance(token, str) or not token:
         raise ValueError("Token must be a non-empty string.")
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+_CSRF_DERIVATION_DOMAIN = b"makerspace-v2-csrf-v1"
+
+
+def derive_csrf_token(raw_session_token: str) -> str:
+    """Derive a stable, domain-separated synchronizer CSRF token from the session token.
+
+    Properties (Phase 8.2 / F3):
+    - ``raw_session_token`` is a 256-bit secret held strictly in the ``HttpOnly`` cookie.
+    - Knowing the derived CSRF token reveals nothing about ``raw_session_token``.
+    - Knowing ``token_hash`` or ``csrf_token_hash`` in PostgreSQL reveals nothing about either.
+    - Repeated ``GET /api/v1/auth/csrf`` calls across concurrent tabs or React Strict Mode
+      return the same valid token without invalidating other tabs.
+    """
+    if not isinstance(raw_session_token, str) or not raw_session_token:
+        raise ValueError("Session token must be a non-empty string.")
+    return hmac.new(
+        raw_session_token.encode("utf-8"),
+        _CSRF_DERIVATION_DOMAIN,
+        hashlib.sha256,
+    ).hexdigest()

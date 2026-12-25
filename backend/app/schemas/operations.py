@@ -109,6 +109,29 @@ class AssetAvailabilityResponse(BaseModel):
     busy_windows: list[BusyWindow] = Field(default_factory=list)
 
 
+class BookableAssetResponse(BaseModel):
+    """Minimal read-only projection of an active, bookable asset for booking selection.
+
+    Intentionally excludes internal notes, serial numbers, purchase metadata,
+    and inventory quantity fields.
+    """
+
+    id: uuid.UUID
+    resource_id: uuid.UUID
+    resource_name: str
+    asset_tag: str
+    usage_mode: str
+    max_booking_duration_minutes: int | None = None
+    location: str | None = None
+
+
+class BookableAssetListResponse(BaseModel):
+    items: list[BookableAssetResponse]
+    total: int
+    limit: int
+    offset: int
+
+
 # --- Damage Reports ---
 class CreateDamageReportPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")

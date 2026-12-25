@@ -1,7 +1,7 @@
 """Pydantic schemas for Requests, Allocations, Returns, and Inventory APIs (Phase 7.4.4)."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
@@ -247,6 +247,34 @@ class InventoryMovementResponse(BaseModel):
 
 class InventoryMovementListResponse(BaseModel):
     items: list[InventoryMovementResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+class InventoryAssetResponse(BaseModel):
+    """Read-only public representation of a serialized physical asset (no internal notes)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    resource_id: uuid.UUID
+    resource_type: str
+    usage_mode: str
+    asset_tag: str
+    serial_number: str | None = None
+    status: str
+    condition: str
+    is_bookable: bool
+    max_booking_duration_minutes: int | None = None
+    location: str | None = None
+    purchased_at: date | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class InventoryAssetListResponse(BaseModel):
+    items: list[InventoryAssetResponse]
     total: int
     limit: int
     offset: int

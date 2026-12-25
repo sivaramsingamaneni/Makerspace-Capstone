@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from app.core.permissions import OPERATIONS_PERMISSIONS
 from app.schemas.operations import (
+    BookableAssetResponse,
     CompleteMaintenancePayload,
     CreateBookingPayload,
     CreateDamageReportPayload,
@@ -53,3 +54,18 @@ def test_operations_payloads_forbid_extra_fields_and_invalid_enums() -> None:
             inspection_outcome="unknown",  # type: ignore[arg-type]
             inspected_at=now + timedelta(hours=2),
         )
+
+
+def test_bookable_asset_response_excludes_internal_and_inventory_fields() -> None:
+    resp = BookableAssetResponse(
+        id=uuid.uuid4(),
+        resource_id=uuid.uuid4(),
+        resource_name="Laser Cutter",
+        asset_tag="LASER-01",
+        usage_mode="onsite_only",
+        max_booking_duration_minutes=120,
+        location="Bay 2",
+    )
+    dumped = resp.model_dump()
+    for excluded in ("notes", "serial_number", "purchased_at", "on_hand_qty", "condition"):
+        assert excluded not in dumped

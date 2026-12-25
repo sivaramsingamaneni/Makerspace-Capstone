@@ -95,3 +95,38 @@ def test_cors_middleware_allows_explicit_origin_and_denies_unknown_origin() -> N
         },
     )
     assert "access-control-allow-origin" not in denied_preflight.headers
+
+
+def test_cors_middleware_allows_nextjs_localhost_3000() -> None:
+    """F2: default development CORS settings allow Next.js dev origin at :3000."""
+    client = TestClient(create_app())
+    for origin in ("http://localhost:3000", "http://127.0.0.1:3000"):
+        preflight = client.options(
+            "/api/v1/auth/login",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "Content-Type, X-CSRF-Token",
+            },
+        )
+        assert preflight.status_code == 200
+        assert preflight.headers.get("access-control-allow-origin") == origin
+        assert preflight.headers.get("access-control-allow-credentials") == "true"
+
+
+def test_derive_csrf_token_is_stable_per_session_and_distinct_across_sessions() -> None:
+    """F3: derived CSRF token is deterministic for one session and unique across sessions."""
+    from app.core.security import derive_csrf_token, generate_opaque_token, hash_token
+
+    tok_a = generate_opaque_token(32)
+    tok_b = generate_opaque_token(32)
+
+    csrf_a1 = derive_csrf_token(tok_a)
+    csrf_a2 = derive_csrf_token(tok_a)
+    csrf_b = derive_csrf_token(tok_b)
+
+    assert csrf_a1 == csrf_a2
+    assert csrf_a1 != csrf_b
+    assert csrf_a1 != tok_a
+    assert len(csrf_a1) == 64
+    assert len(hash_token(csrf_a1)) == 64

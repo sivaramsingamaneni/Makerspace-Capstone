@@ -24,6 +24,7 @@ from app.models import (
     RequestReview,
     Resource,
     ResourceAllocation,
+    ResourceAsset,
     ResourceRequest,
     ResourceRequestItem,
     ResourceReturn,
@@ -35,7 +36,7 @@ from app.models import (
 )
 from app.services.errors import InsufficientStockError
 from app.services.requests import RequestService
-from conftest import make_category, make_resource, make_unique_suffix
+from conftest import make_asset, make_category, make_resource, make_unique_suffix
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, delete, select, text
 from sqlalchemy.orm import Session, sessionmaker
@@ -106,6 +107,7 @@ def test_requests_allocations_returns_inventory_and_concurrency(
     created_perm_ids: list = []
     cat_ids: list = []
     res_ids: list = []
+    asset_ids: list = []
     req_ids: list = []
 
     try:
@@ -153,13 +155,28 @@ def test_requests_allocations_returns_inventory_and_concurrency(
 
             cat = make_category(setup)
             tool = make_resource(setup, cat, resource_type="reusable_tool", on_hand_qty=Decimal(5))
+            machine = make_resource(
+                setup, cat, resource_type="asset", usage_mode="onsite_only", on_hand_qty=Decimal(1)
+            )
+            asset = make_asset(
+                setup, machine, is_bookable=True, status="available"
+            )
+            asset.max_booking_duration_minutes = 120
+            asset.notes = "internal-do-not-expose"
             setup.commit()
 
-            student_id, staff_id, tool_id = student.id, staff.id, tool.id
+            student_id, staff_id, tool_id, machine_id, asset_id = (
+                student.id,
+                staff.id,
+                tool.id,
+                machine.id,
+                asset.id,
+            )
             user_ids = [student_id, staff_id]
             role_ids = [student_role.id, staff_role.id]
             cat_ids = [cat.id]
-            res_ids = [tool_id]
+            res_ids = [tool_id, machine_id]
+            asset_ids = [asset_id]
 
         student_client = _make_client(rt_engine)
         student_headers = _login(student_client, f"wf-student-{suffix}@example.com", password)
@@ -183,6 +200,29 @@ def test_requests_allocations_returns_inventory_and_concurrency(
 
         # Student denied staff-only endpoints
         assert student_client.get("/api/v1/inventory/resources").status_code == 403
+        assert student_client.get("/api/v1/inventory/assets").status_code == 403
+
+        # F1: Staff can list serialized assets and filter by bookability & parent resource
+        r_assets = staff_client.get(
+            f"/api/v1/inventory/assets?resource_id={machine_id}&is_bookable=true"
+        )
+        assert r_assets.status_code == 200, r_assets.text
+        assert r_assets.json()["total"] == 1
+        a_item = r_assets.json()["items"][0]
+        assert a_item["id"] == str(asset_id)
+        assert a_item["is_bookable"] is True
+        assert a_item["max_booking_duration_minutes"] == 120
+        assert "internal-do-not-expose" not in r_assets.text
+
+        r_res_assets = staff_client.get(f"/api/v1/inventory/resources/{machine_id}/assets")
+        assert r_res_assets.status_code == 200
+        assert r_res_assets.json()["total"] == 1
+        assert (
+            staff_client.get(
+                f"/api/v1/inventory/resources/{student_id}/assets"
+            ).status_code
+            == 404
+        )
         assert (
             student_client.post(
                 f"/api/v1/requests/items/{item_id}/approve",
@@ -373,6 +413,8 @@ def test_requests_allocations_returns_inventory_and_concurrency(
                     delete(ResourceRequestItem).where(ResourceRequestItem.request_id.in_(req_ids))
                 )
                 cleanup.execute(delete(ResourceRequest).where(ResourceRequest.id.in_(req_ids)))
+            if asset_ids:
+                cleanup.execute(delete(ResourceAsset).where(ResourceAsset.id.in_(asset_ids)))
             if res_ids:
                 cleanup.execute(delete(Resource).where(Resource.id.in_(res_ids)))
             if cat_ids:

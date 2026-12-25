@@ -167,15 +167,39 @@ def test_bookings_damage_maintenance_end_to_end_and_concurrency(
             cat = make_category(setup)
             machine = make_resource(setup, cat, resource_type="asset", usage_mode="onsite_only")
             asset = make_asset(setup, machine, is_bookable=True, status="available")
+            asset.max_booking_duration_minutes = 180
+            asset.notes = "internal-secret-note"
+            non_bookable_asset = make_asset(setup, machine, is_bookable=False, status="available")
+            maint_asset = make_asset(setup, machine, is_bookable=True, status="maintenance")
+            inactive_machine = make_resource(
+                setup, cat, resource_type="asset", usage_mode="onsite_only"
+            )
+            inactive_machine.is_active = False
+            inactive_asset = make_asset(
+                setup, inactive_machine, is_bookable=True, status="available"
+            )
+            no_perm_user = User(
+                email=f"ops-noperm-{suffix}@example.com",
+                full_name="No Perm User",
+                password_hash=hash_password(password),
+                is_active=True,
+            )
+            setup.add(no_perm_user)
+            setup.flush()
             setup.commit()
 
-            student_id, outsider_id, staff_id = student.id, outsider.id, staff.id
+            student_id, outsider_id, staff_id, no_perm_id = (
+                student.id,
+                outsider.id,
+                staff.id,
+                no_perm_user.id,
+            )
             machine_id, asset_id = machine.id, asset.id
-            user_ids = [student_id, outsider_id, staff_id]
+            user_ids = [student_id, outsider_id, staff_id, no_perm_id]
             role_ids = [student_role.id, staff_role.id]
             cat_ids = [cat.id]
-            res_ids = [machine_id]
-            asset_ids = [asset_id]
+            res_ids = [machine_id, inactive_machine.id]
+            asset_ids = [asset_id, non_bookable_asset.id, maint_asset.id, inactive_asset.id]
 
         student_client = _make_client(rt_engine)
         student_headers = _login(student_client, f"ops-student-{suffix}@example.com", password)
@@ -185,6 +209,22 @@ def test_bookings_damage_maintenance_end_to_end_and_concurrency(
 
         staff_client = _make_client(rt_engine)
         staff_headers = _login(staff_client, f"ops-staff-{suffix}@example.com", password)
+
+        no_perm_client = _make_client(rt_engine)
+        _login(no_perm_client, f"ops-noperm-{suffix}@example.com", password)
+
+        # 0. Narrow bookable-assets endpoint: allowed for bookings.create (without inventory.read),
+        # denied without bookings.create, excludes inactive/non-bookable/maintenance assets & notes
+        assert no_perm_client.get("/api/v1/bookings/bookable-assets").status_code == 403
+        r_ba = student_client.get("/api/v1/bookings/bookable-assets")
+        assert r_ba.status_code == 200, r_ba.text
+        assert r_ba.json()["total"] == 1
+        ba_item = r_ba.json()["items"][0]
+        assert ba_item["id"] == str(asset_id)
+        assert ba_item["max_booking_duration_minutes"] == 180
+        assert "internal-secret-note" not in r_ba.text
+        assert "serial_number" not in ba_item
+        assert "on_hand_qty" not in ba_item
 
         # 1. Student creates booking -> pending
         s1, e1 = base, base + timedelta(hours=2)

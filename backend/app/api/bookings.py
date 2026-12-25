@@ -15,11 +15,13 @@ from app.core.permissions import (
     PERM_BOOKINGS_READ_ALL,
 )
 from app.models.bookings import BookingExtension, MachineBooking
-from app.models.catalog import ResourceAsset
+from app.models.catalog import Resource, ResourceAsset
 from app.models.identity import User
 from app.models.maintenance import MaintenanceRecord
 from app.schemas.operations import (
     AssetAvailabilityResponse,
+    BookableAssetListResponse,
+    BookableAssetResponse,
     BookingDetailResponse,
     BookingExtensionResponse,
     BookingListResponse,
@@ -66,6 +68,66 @@ def _map_err(db: Session, exc: Exception) -> HTTPException:
             detail=str(exc),
         )
     raise exc
+
+
+@router.get(
+    "/bookable-assets",
+    response_model=BookableAssetListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List active, bookable, available serialized assets for booking selection",
+)
+def list_bookable_assets(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    resource_id: uuid.UUID | None = Query(default=None),  # noqa: B008
+    _user: User = Depends(require_permission(PERM_BOOKINGS_CREATE)),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> BookableAssetListResponse:
+    base_cond = (
+        Resource.is_active.is_(True),
+        ResourceAsset.is_bookable.is_(True),
+        ResourceAsset.usage_mode.in_(("onsite_only", "both")),
+        ResourceAsset.status == "available",
+    )
+    stmt = (
+        select(ResourceAsset, Resource.name)
+        .join(Resource, Resource.id == ResourceAsset.resource_id)
+        .where(*base_cond)
+    )
+    count_stmt = (
+        select(func.count(ResourceAsset.id))
+        .select_from(ResourceAsset)
+        .join(Resource, Resource.id == ResourceAsset.resource_id)
+        .where(*base_cond)
+    )
+    if resource_id is not None:
+        stmt = stmt.where(ResourceAsset.resource_id == resource_id)
+        count_stmt = count_stmt.where(ResourceAsset.resource_id == resource_id)
+
+    total = int(db.execute(count_stmt).scalar_one())
+    rows = db.execute(
+        stmt.order_by(Resource.name.asc(), ResourceAsset.asset_tag.asc(), ResourceAsset.id.asc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    db.commit()
+    return BookableAssetListResponse(
+        items=[
+            BookableAssetResponse(
+                id=asset.id,
+                resource_id=asset.resource_id,
+                resource_name=resource_name,
+                asset_tag=asset.asset_tag,
+                usage_mode=asset.usage_mode,
+                max_booking_duration_minutes=asset.max_booking_duration_minutes,
+                location=asset.location,
+            )
+            for asset, resource_name in rows
+        ],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get(

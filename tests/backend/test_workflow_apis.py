@@ -9,6 +9,7 @@ from app.schemas.workflows import (
     ApproveRequestItemPayload,
     CreateRequestPayload,
     DirectAllocationPayload,
+    InventoryAssetResponse,
     RecordReturnPayload,
 )
 from pydantic import ValidationError
@@ -49,3 +50,30 @@ def test_workflow_payloads_forbid_extra_fields_and_validate_quantities() -> None
             return_condition="good",
             unexpected=True,  # type: ignore[call-arg]
         )
+
+
+def test_inventory_asset_response_excludes_internal_notes() -> None:
+    """F1: serialized asset response exposes booking metadata and hides internal notes."""
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
+    resp = InventoryAssetResponse(
+        id=uuid.uuid4(),
+        resource_id=uuid.uuid4(),
+        resource_type="asset",
+        usage_mode="onsite_only",
+        asset_tag="LASER-01",
+        serial_number="SN-12345",
+        status="available",
+        condition="good",
+        is_bookable=True,
+        max_booking_duration_minutes=120,
+        location="Bay 2",
+        created_at=now,
+        updated_at=now,
+    )
+    dumped = resp.model_dump()
+    assert dumped["asset_tag"] == "LASER-01"
+    assert dumped["is_bookable"] is True
+    assert dumped["max_booking_duration_minutes"] == 120
+    assert "notes" not in dumped

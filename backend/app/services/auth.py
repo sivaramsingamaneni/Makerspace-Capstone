@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.security import (
+    derive_csrf_token,
     generate_opaque_token,
     hash_token,
     verify_and_update_password,
@@ -64,7 +65,7 @@ class AuthService:
 
         effective_now = now or datetime.now(UTC)
         raw_session_token = generate_opaque_token(32)
-        raw_csrf_token = generate_opaque_token(32)
+        raw_csrf_token = derive_csrf_token(raw_session_token)
         absolute_expires_at = effective_now + timedelta(hours=absolute_hours)
         idle_expires_at = min(
             effective_now + timedelta(minutes=idle_minutes),

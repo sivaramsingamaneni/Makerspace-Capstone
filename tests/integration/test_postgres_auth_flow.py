@@ -348,35 +348,42 @@ def test_csrf_rotation_immediate_rbac_revocation_inactive_and_expired_session(
             == 403
         )
 
-        # 4. GET /api/v1/auth/csrf rotates csrf_token_hash in PostgreSQL
-        r_csrf = client.get(
+        # 4. F3: Repeated GET /api/v1/auth/csrf returns the same session-bound token
+        # without invalidating concurrent tabs (hash-only in PostgreSQL)
+        r_csrf_tab1 = client.get(
             "/api/v1/auth/csrf",
             headers={"Origin": "http://localhost:5173"},
         )
-        assert r_csrf.status_code == 200
-        new_csrf = r_csrf.json()["csrf_token"]
-        assert new_csrf != old_csrf
-        assert "csrf_token_hash" not in r_csrf.text
+        r_csrf_tab2 = client.get(
+            "/api/v1/auth/csrf",
+            headers={"Origin": "http://localhost:3000"},
+        )
+        assert r_csrf_tab1.status_code == 200
+        assert r_csrf_tab2.status_code == 200
+        csrf_tab1 = r_csrf_tab1.json()["csrf_token"]
+        csrf_tab2 = r_csrf_tab2.json()["csrf_token"]
+        assert csrf_tab1 == old_csrf
+        assert csrf_tab2 == csrf_tab1
+        assert "csrf_token_hash" not in r_csrf_tab1.text
 
         with Session(rt_engine) as check:
             sess_row = check.execute(
                 select(UserSession).where(UserSession.user_id == user_id)
             ).scalar_one()
-            assert sess_row.csrf_token_hash == hash_token(new_csrf)
-            assert sess_row.csrf_token_hash != hash_token(old_csrf)
+            assert sess_row.csrf_token_hash == hash_token(csrf_tab1)
 
-        # 5. Old CSRF token is immediately rejected; Origin: null rejected on logout
+        # 5. Wrong CSRF token and Origin: null are still rejected with 403
         assert (
             client.post(
                 "/api/v1/auth/logout",
-                headers={"Origin": "http://localhost:5173", "X-CSRF-Token": old_csrf},
+                headers={"Origin": "http://localhost:3000", "X-CSRF-Token": "wrong-csrf"},
             ).status_code
             == 403
         )
         assert (
             client.post(
                 "/api/v1/auth/logout",
-                headers={"Origin": "null", "X-CSRF-Token": new_csrf},
+                headers={"Origin": "null", "X-CSRF-Token": csrf_tab1},
             ).status_code
             == 403
         )
