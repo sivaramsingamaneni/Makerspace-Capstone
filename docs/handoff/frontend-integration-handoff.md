@@ -47,7 +47,7 @@
 | `POST` | `/api/v1/auth/login` | Public (rate-limited) | Origin check | `LoginRequest {email, password}` | `200 LoginResponse {user, csrf_token, idle_expires_at, absolute_expires_at}` + sets `HttpOnly` cookie |
 | `POST` | `/api/v1/auth/logout` | Session | **Yes** | — | `200 LogoutResponse {detail}` + clears cookie |
 | `GET` | `/api/v1/auth/me` | Session | No | — | `200 MeResponse {user, roles, permissions, idle_expires_at, absolute_expires_at}` |
-| `GET` | `/api/v1/auth/csrf` | Session + Origin | No | — | `200 CsrfTokenResponse {csrf_token}` (rotates hash in DB) |
+| `GET` | `/api/v1/auth/csrf` | Session + Origin | No | — | `200 CsrfTokenResponse {csrf_token}` (stable session-bound token; reconciles the stored hash if needed) |
 
 ### 2.3 Users & RBAC (10)
 | Method | Path | Permission | CSRF | Query / Request | Response |
