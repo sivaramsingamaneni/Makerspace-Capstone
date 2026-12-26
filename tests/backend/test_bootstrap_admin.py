@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.cli.bootstrap_admin import main as bootstrap_main
+from app.cli.sync_permissions import main as sync_main
 from app.core.config import Settings
 from app.services.bootstrap import ALL_CANONICAL_PERMISSIONS
 
@@ -23,6 +24,10 @@ def test_bootstrap_cli_rejects_empty_inputs_and_password_mismatch() -> None:
 
     with patch("app.cli.bootstrap_admin.getpass.getpass", side_effect=["abc123456789", "diff"]):
         assert bootstrap_main(["--email", "admin@example.edu", "--full-name", "Admin"]) == 1
+
+
+def test_sync_permissions_cli_rejects_blank_role_name() -> None:
+    assert sync_main(["--role-name", "   "]) == 1
 
 
 def test_env_example_documents_optional_auth_and_cors_settings() -> None:
