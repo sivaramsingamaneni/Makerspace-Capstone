@@ -98,14 +98,28 @@
 | `GET` | `/api/v1/allocations/{allocation_id}` | Recipient or `allocations.manage` | No | — | `200 AllocationResponse` |
 | `POST` | `/api/v1/allocations/{allocation_id}/returns` | `returns.record` | **Yes** | `RecordReturnPayload {returned_qty, return_condition, asset_id?, verified_unopened?, verified_at?, notes?, idempotency_key?}` | `201 ReturnResponse` |
 
-### 2.7 Inventory (5 — Read-Only)
-| Method | Path | Permission | Query | Response |
-| --- | --- | --- | --- | --- |
-| `GET` | `/api/v1/inventory/resources` | `inventory.read` | `limit`, `offset`, `resource_type`, `is_active` | `200 InventoryResourceListResponse` |
-| `GET` | `/api/v1/inventory/resources/{resource_id}` | `inventory.read` | — | `200 InventoryResourceResponse` |
-| `GET` | `/api/v1/inventory/assets` | `inventory.read` | `limit`, `offset`, `resource_id`, `status`, `is_bookable` | `200 SerializedAssetListResponse` |
-| `GET` | `/api/v1/inventory/assets/{asset_id}` | `inventory.read` | — | `200 SerializedAssetResponse` |
-| `GET` | `/api/v1/inventory/movements` | `inventory.read` | `limit`, `offset`, `resource_id`, `movement_type` | `200 InventoryMovementListResponse` |
+### 2.7 Inventory & Categories (19)
+| Method | Path | Permission | CSRF | Query / Request | Response |
+| --- | --- | --- | --- | --- | --- |
+| `GET` | `/api/v1/inventory/resources` | `inventory.read` | No | `limit`, `offset`, `resource_type`, `is_active`, `category_id`, `low_stock_only`, `q`, `sort_by` (`name`\|`sku`\|`created_at`\|`updated_at`\|`available_qty`\|`on_hand_qty`), `sort_order` (`asc`\|`desc`) | `200 InventoryResourceListResponse` |
+| `POST` | `/api/v1/inventory/resources` | `inventory.manage` | **Yes** | `CreateResourcePayload {category_id, sku, name, resource_type, usage_mode?, unit_of_measure?, description?, location?, low_stock_threshold?, requires_approval?}` | `201 InventoryResourceResponse` *(initial stock always 0)* |
+| `GET` | `/api/v1/inventory/resources/{resource_id}` | `inventory.read` | No | — | `200 InventoryResourceResponse` |
+| `PATCH` | `/api/v1/inventory/resources/{resource_id}` | `inventory.manage` | **Yes** | `UpdateResourcePayload {category_id?, sku?, name?, description?, unit_of_measure?, location?, low_stock_threshold?, requires_approval?}` *(no stock/type/mode edits)* | `200 InventoryResourceResponse` |
+| `POST` | `/api/v1/inventory/resources/{resource_id}/deactivate` | `inventory.manage` | **Yes** | — | `200 InventoryResourceResponse` *(soft-deactivate; no asset/movement cascade)* |
+| `POST` | `/api/v1/inventory/resources/{resource_id}/receipts` | `inventory.manage` | **Yes** | `StockReceiptPayload {quantity, reason, reference_type?, reference_id?, idempotency_key?}` | `201` (new) / `200` (exact replay) `StockOperationResponse {resource, movement, replayed}` |
+| `POST` | `/api/v1/inventory/resources/{resource_id}/adjustments` | `inventory.manage` | **Yes** | `StockAdjustmentPayload {movement_type: consumable_adjustment\|admin_correction\|loss_write_off, quantity_delta, reason, reference_type?, reference_id?, idempotency_key?}` | `201` (new) / `200` (exact replay) `StockOperationResponse {resource, movement, replayed}` |
+| `GET` | `/api/v1/inventory/assets` | `inventory.read` | No | `limit`, `offset`, `resource_id`, `status`, `is_bookable`, `usage_mode` | `200 InventoryAssetListResponse` |
+| `GET` | `/api/v1/inventory/resources/{resource_id}/assets` | `inventory.read` | No | `limit`, `offset`, `status`, `is_bookable` | `200 InventoryAssetListResponse` |
+| `POST` | `/api/v1/inventory/resources/{resource_id}/assets` | `inventory.manage` | **Yes** | `CreateAssetPayload {asset_tag, serial_number?, condition?: new\|good\|fair, is_bookable?, max_booking_duration_minutes?, location?, purchased_at?, notes?, reason?, idempotency_key?}` | `201 AssetOperationResponse {asset, resource, movement}` *(`stock_receipt`, qty 1)* |
+| `PATCH` | `/api/v1/inventory/assets/{asset_id}` | `inventory.manage` | **Yes** | `UpdateAssetPayload {asset_tag?, serial_number?, condition?, is_bookable?, max_booking_duration_minutes?, location?, purchased_at?, notes?}` *(no status/resource/snapshot edits)* | `200 InventoryAssetResponse` |
+| `POST` | `/api/v1/inventory/assets/{asset_id}/retire` | `inventory.manage` | **Yes** | `RetireAssetPayload {reason, idempotency_key?}` | `200 AssetOperationResponse {asset, resource, movement}` *(`retirement_disposal`, qty 1; requires `available` & no active alloc/booking/maint/damage)* |
+| `GET` | `/api/v1/inventory/movements` | `inventory.read` | No | `limit` (1–100), `offset` (>=0), `resource_id?`, `asset_id?`, `movement_type?`, `actor_id?`, `from_time?`, `to_time?`, `reference_type?` + `reference_id?` *(paired; `from_time <= to_time`; newest-first)* | `200 InventoryMovementListResponse` *(read-only; excludes `idempotency_key`)* |
+| `GET` | `/api/v1/inventory/categories` | `inventory.read` | No | `limit`, `offset`, `is_active`, `parent_id`, `root_only`, `q` | `200 CategoryListResponse` |
+| `GET` | `/api/v1/inventory/categories/{category_id}` | `inventory.read` | No | — | `200 CategoryResponse` |
+| `POST` | `/api/v1/inventory/categories` | `inventory.manage` | **Yes** | `CreateCategoryPayload {name, slug, description?, parent_id?}` | `201 CategoryResponse` |
+| `PATCH` | `/api/v1/inventory/categories/{category_id}` | `inventory.manage` | **Yes** | `UpdateCategoryPayload {name?, slug?, description?}` | `200 CategoryResponse` |
+| `PATCH` | `/api/v1/inventory/categories/{category_id}/parent` | `inventory.manage` | **Yes** | `SetCategoryParentPayload {parent_id}` | `200 CategoryResponse` *(cycle-checked)* |
+| `POST` | `/api/v1/inventory/categories/{category_id}/deactivate` | `inventory.manage` | **Yes** | — | `200 CategoryResponse` *(soft-deactivate; no child cascade)* |
 
 ### 2.8 Bookings (13)
 | Method | Path | Auth / Permission | CSRF | Query / Request | Response |

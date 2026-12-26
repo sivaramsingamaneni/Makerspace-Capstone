@@ -202,16 +202,49 @@ class InventoryResourceResponse(BaseModel):
     category_id: uuid.UUID
     name: str
     sku: str | None = None
+    description: str | None = None
     resource_type: str
     usage_mode: str
     unit_of_measure: str
+    location: str | None = None
     on_hand_qty: Decimal
     reserved_qty: Decimal
     allocated_qty: Decimal
     unavailable_qty: Decimal
     available_qty: Decimal
     low_stock_threshold: Decimal | None = None
+    requires_approval: bool = True
     is_active: bool
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class CreateResourcePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: uuid.UUID
+    sku: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=150)
+    resource_type: Literal["asset", "reusable_tool", "consumable"]
+    usage_mode: Literal["take_away", "onsite_only", "both"] = "take_away"
+    unit_of_measure: str = Field(default="unit", min_length=1, max_length=30)
+    description: str | None = Field(default=None, max_length=2000)
+    location: str | None = Field(default=None, max_length=150)
+    low_stock_threshold: Decimal = Field(default=Decimal(0), ge=0)
+    requires_approval: bool = True
+
+
+class UpdateResourcePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: uuid.UUID | None = None
+    sku: str | None = Field(default=None, min_length=1, max_length=64)
+    name: str | None = Field(default=None, min_length=1, max_length=150)
+    description: str | None = Field(default=None, max_length=2000)
+    unit_of_measure: str | None = Field(default=None, min_length=1, max_length=30)
+    location: str | None = Field(default=None, max_length=150)
+    low_stock_threshold: Decimal | None = Field(default=None, ge=0)
+    requires_approval: bool | None = None
 
 
 class InventoryResourceListResponse(BaseModel):
@@ -252,6 +285,33 @@ class InventoryMovementListResponse(BaseModel):
     offset: int
 
 
+class StockReceiptPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    quantity: Decimal = Field(gt=0)
+    reason: str = Field(min_length=1, max_length=2000)
+    reference_type: str | None = Field(default=None, max_length=50)
+    reference_id: uuid.UUID | None = None
+    idempotency_key: str | None = Field(default=None, max_length=100)
+
+
+class StockAdjustmentPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    movement_type: Literal["consumable_adjustment", "admin_correction", "loss_write_off"]
+    quantity_delta: Decimal
+    reason: str = Field(min_length=1, max_length=2000)
+    reference_type: str | None = Field(default=None, max_length=50)
+    reference_id: uuid.UUID | None = None
+    idempotency_key: str | None = Field(default=None, max_length=100)
+
+
+class StockOperationResponse(BaseModel):
+    resource: InventoryResourceResponse
+    movement: InventoryMovementResponse
+    replayed: bool = False
+
+
 class InventoryAssetResponse(BaseModel):
     """Read-only public representation of a serialized physical asset (no internal notes)."""
 
@@ -275,6 +335,97 @@ class InventoryAssetResponse(BaseModel):
 
 class InventoryAssetListResponse(BaseModel):
     items: list[InventoryAssetResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+class CreateAssetPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    asset_tag: str = Field(min_length=1, max_length=64)
+    serial_number: str | None = Field(default=None, max_length=100)
+    condition: Literal["new", "good", "fair"] = "good"
+    is_bookable: bool = False
+    max_booking_duration_minutes: int | None = Field(default=None, gt=0)
+    location: str | None = Field(default=None, max_length=150)
+    purchased_at: date | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+    reason: str = Field(
+        default="Initial serialized asset registration",
+        min_length=1,
+        max_length=2000,
+    )
+    idempotency_key: str | None = Field(default=None, max_length=100)
+
+
+class UpdateAssetPayload(BaseModel):
+    """Metadata-only updates; status/lifecycle/resource/snapshots are forbidden."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    asset_tag: str | None = Field(default=None, min_length=1, max_length=64)
+    serial_number: str | None = Field(default=None, max_length=100)
+    condition: Literal["new", "good", "fair", "damaged", "unusable"] | None = None
+    is_bookable: bool | None = None
+    max_booking_duration_minutes: int | None = Field(default=None, gt=0)
+    location: str | None = Field(default=None, max_length=150)
+    purchased_at: date | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class RetireAssetPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=2000)
+    idempotency_key: str | None = Field(default=None, max_length=100)
+
+
+class AssetOperationResponse(BaseModel):
+    asset: InventoryAssetResponse
+    resource: InventoryResourceResponse
+    movement: InventoryMovementResponse
+
+
+# --- Categories (Phase 4 Task 2) ---
+class CreateCategoryPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+    slug: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=2000)
+    parent_id: uuid.UUID | None = None
+
+
+class UpdateCategoryPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    slug: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=2000)
+
+
+class SetCategoryParentPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    parent_id: uuid.UUID | None = None
+
+
+class CategoryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    slug: str
+    description: str | None = None
+    parent_id: uuid.UUID | None = None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class CategoryListResponse(BaseModel):
+    items: list[CategoryResponse]
     total: int
     limit: int
     offset: int

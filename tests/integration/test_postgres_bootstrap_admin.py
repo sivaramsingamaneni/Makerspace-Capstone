@@ -9,10 +9,9 @@ import pytest
 from app.core.config import get_settings
 from app.core.database import validate_v2_test_database_target
 from app.core.permissions import (
-    DOCUMENT_PERMISSIONS,
     PERM_BOOKINGS_CREATE,
-    PERM_DOCUMENTS_MANAGE,
-    PERM_DOCUMENTS_READ,
+    PERM_INVENTORY_MANAGE,
+    PERM_INVENTORY_READ,
 )
 from app.core.security import verify_password
 from app.models import AuditLog, Permission, Role, RolePermission, User, UserRole
@@ -133,7 +132,7 @@ def test_provision_initial_admin_seeds_all_permissions_and_blocks_repeat(
             cleanup.commit()
 
 
-def test_sync_admin_permissions_upgrades_23_to_25_is_idempotent_and_safe(
+def test_sync_admin_permissions_upgrades_25_to_26_is_idempotent_and_safe(
     rt_engine: Engine,
     pg_engine: Engine,
 ) -> None:
@@ -160,16 +159,14 @@ def test_sync_admin_permissions_upgrades_23_to_25_is_idempotent_and_safe(
                 is None
             )
 
-        # 2. Seed pre-Phase-9.1 state: 23 permissions linked to admin, 1 perm to student
-        pre_phase_9_codes = [
-            c for c in ALL_CANONICAL_PERMISSIONS if c not in DOCUMENT_PERMISSIONS
-        ]
-        assert len(pre_phase_9_codes) == 23
+        # 2. Seed pre-inventory-manage state: 25 permissions linked to admin, 1 perm to student
+        pre_manage_codes = [c for c in ALL_CANONICAL_PERMISSIONS if c != PERM_INVENTORY_MANAGE]
+        assert len(pre_manage_codes) == 25
 
         with Session(pg_engine) as seed:
             existing_codes = set(seed.execute(select(Permission.code)).scalars().all())
             perm_map: dict[str, Permission] = {}
-            for code in pre_phase_9_codes:
+            for code in pre_manage_codes:
                 p = seed.execute(
                     select(Permission).where(Permission.code == code)
                 ).scalar_one_or_none()
@@ -180,13 +177,13 @@ def test_sync_admin_permissions_upgrades_23_to_25_is_idempotent_and_safe(
                     created_perm_ids.append(p.id)
                 perm_map[code] = p
 
-            admin_role = Role(name=admin_role_name, description="Existing 23-perm admin")
+            admin_role = Role(name=admin_role_name, description="Existing 25-perm admin")
             student_role = Role(name=student_role_name, description="Student role")
             seed.add_all([admin_role, student_role])
             seed.flush()
             role_ids.extend([admin_role.id, student_role.id])
 
-            for code in pre_phase_9_codes:
+            for code in pre_manage_codes:
                 seed.add(RolePermission(role_id=admin_role.id, permission_id=perm_map[code].id))
             seed.add(
                 RolePermission(
@@ -196,21 +193,15 @@ def test_sync_admin_permissions_upgrades_23_to_25_is_idempotent_and_safe(
             )
             seed.commit()
 
-        # 3. Run sync -> creates 2 missing document permissions & links both to admin only
+        # 3. Run sync -> creates inventory.manage & links it to admin only (keeps inventory.read)
         with Session(rt_engine) as session:
             r1 = sync_admin_permissions(session, role_name=admin_role_name)
             session.commit()
 
             assert r1.role_name == admin_role_name
-            assert r1.total_canonical_permissions == 25
-            assert set(r1.created_permission_codes) == {
-                PERM_DOCUMENTS_READ,
-                PERM_DOCUMENTS_MANAGE,
-            }
-            assert set(r1.added_role_permission_codes) == {
-                PERM_DOCUMENTS_READ,
-                PERM_DOCUMENTS_MANAGE,
-            }
+            assert r1.total_canonical_permissions == 26
+            assert set(r1.created_permission_codes) == {PERM_INVENTORY_MANAGE}
+            assert set(r1.added_role_permission_codes) == {PERM_INVENTORY_MANAGE}
 
             admin_codes = set(
                 session.execute(
@@ -222,6 +213,8 @@ def test_sync_admin_permissions_upgrades_23_to_25_is_idempotent_and_safe(
                 .all()
             )
             assert admin_codes == set(ALL_CANONICAL_PERMISSIONS)
+            assert PERM_INVENTORY_READ in admin_codes
+            assert PERM_INVENTORY_MANAGE in admin_codes
 
             student_codes = set(
                 session.execute(
@@ -239,7 +232,7 @@ def test_sync_admin_permissions_upgrades_23_to_25_is_idempotent_and_safe(
             session.commit()
             assert r2.created_permission_codes == ()
             assert r2.added_role_permission_codes == ()
-            assert r2.total_canonical_permissions == 25
+            assert r2.total_canonical_permissions == 26
 
             # Track any permissions created by sync for clean teardown
             all_perms = session.execute(select(Permission)).scalars().all()

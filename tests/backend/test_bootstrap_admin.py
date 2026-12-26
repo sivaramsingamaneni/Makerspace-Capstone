@@ -6,12 +6,14 @@ from unittest.mock import patch
 from app.cli.bootstrap_admin import main as bootstrap_main
 from app.cli.sync_permissions import main as sync_main
 from app.core.config import Settings
+from app.core.permissions import PERM_INVENTORY_MANAGE
 from app.services.bootstrap import ALL_CANONICAL_PERMISSIONS
 
 
 def test_all_canonical_permissions_count_and_format() -> None:
-    assert len(ALL_CANONICAL_PERMISSIONS) == 25
-    assert len(set(ALL_CANONICAL_PERMISSIONS)) == 25
+    assert len(ALL_CANONICAL_PERMISSIONS) == 26
+    assert len(set(ALL_CANONICAL_PERMISSIONS)) == 26
+    assert ALL_CANONICAL_PERMISSIONS.count(PERM_INVENTORY_MANAGE) == 1
     for code in ALL_CANONICAL_PERMISSIONS:
         assert "." in code
         assert ":" not in code
