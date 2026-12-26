@@ -34,6 +34,18 @@ cd frontend
 npm ci
 ```
 
+## Local API Environment
+
+Create `frontend/.env.local` for local development:
+
+```dotenv
+NEXT_PUBLIC_API_BASE_URL=http://localhost:8000/api/v1
+```
+
+`NEXT_PUBLIC_` variables are public and may be embedded in the browser bundle.
+This value is only the backend API URL; never place database credentials,
+session secrets, or other backend secrets in frontend environment files.
+
 ## Development Commands
 
 Run these commands inside `frontend/`:
@@ -42,9 +54,23 @@ Run these commands inside `frontend/`:
 | --- | --- |
 | `npm run dev` | Start the local development server at `http://localhost:3000` |
 | `npm run lint` | Run ESLint checks |
+| `npm run test` | Run the permanent API-layer test suite once |
+| `npm run test:watch` | Run the API-layer tests in watch mode |
 | `npm run typecheck` | Run TypeScript type checking (`tsc --noEmit`) |
 | `npm run build` | Create an optimized production build |
 | `npm run start` | Serve the production build locally |
+
+API-layer tests live beside their implementations under
+`src/lib/**/*.test.ts`. They use Vitest's native Fetch mocks and controlled
+Node `window` globals. They do not contact FastAPI or PostgreSQL, access real
+cookies, or use real credentials.
+
+The tests do not verify real browser cookie, CORS, redirect, or multi-tab
+behavior. Those boundaries require future browser end-to-end testing.
+Authentication integration coordinates React state, redirects, session
+restoration, overlapping operations, CSRF retrieval, and logout recovery.
+CSRF retrieval is stable and session-bound: repeated retrieval across tabs
+returns the same token rather than rotating or invalidating another tab's token.
 
 ## Folder Structure
 
@@ -106,15 +132,19 @@ The frontend foundation and Makerspace Studio tokens (`globals.css`, `.studio-gl
 | `/admin/roles` | Role management | Frontend skeleton; backend-supported |
 | `/admin/audit-logs` | Audit logs | Frontend skeleton; backend-supported |
 | `/reports` | Reports and analytics | Frontend skeleton; backend-supported |
-| `/profile` | User profile | Frontend skeleton; backend-supported |
-| `/knowledge` | Knowledge assistant | Planned placeholder; no documented API route |
+| `/profile` | User profile | Read-only authenticated profile |
+| `/knowledge` | Knowledge assistant | Planned frontend integration; backend document and assistant APIs exist |
 
-Routes establish structure only. They do not perform authentication,
-authorization, API calls, mutations, or permission filtering.
+Authentication and permission boundaries are implemented for workspace routes,
+including protected-route handling and permission-aware navigation. Live
+operational module API calls and mutations remain pending integration.
 
 ### Pending Integration
 
-- **Backend API client:** Not yet implemented. All calls will target the FastAPI backend under `/api/v1` (see [`docs/handoff/frontend-integration-handoff.md`](../docs/handoff/frontend-integration-handoff.md)).
-- **Authentication & CSRF:** Not yet implemented. The backend uses `HttpOnly` opaque session cookies (`credentials: "include"`), a synchronizer `X-CSRF-Token` header held in memory, and strict `Origin` validation.
-- **CORS Alignment:** Backend `ALLOWED_ORIGINS` currently defaults to port `5173` (Vite). Before browser-based integration, update the backend environment configuration to allow `http://localhost:3000` and `http://127.0.0.1:3000` (or configure an appropriate proxy).
-- **Feature Modules:** Auth views, profile, notifications, inventory, projects, requests, allocations/returns, bookings, damage reports, maintenance, admin users/RBAC, audit logs, and dashboard reports are pending.
+- **Backend API client:** Implemented as a reusable client targeting the FastAPI backend under `/api/v1` (see [`docs/handoff/frontend-integration-handoff.md`](../docs/handoff/frontend-integration-handoff.md)).
+- **Authentication, session restoration & logout recovery:** Implemented. The backend uses `HttpOnly` opaque session cookies (`credentials: "include"`), a stable session-bound synchronizer `X-CSRF-Token` header held in memory, and strict `Origin` validation.
+- **Protected routes & permission-aware navigation:** Implemented using the authenticated session's backend-provided permissions.
+- **Authenticated workspace identity & demo isolation:** Implemented. Workspace identity comes from the authenticated session, and fictional demo data is opt-in and clearly labelled.
+- **Application-wide session recovery for future module API 401 responses:** Pending integration responsibility for each future operational module API integration.
+- **CORS Alignment:** Backend `ALLOWED_ORIGINS` defaults to `http://localhost:3000`, `http://127.0.0.1:3000`, `http://localhost:5173`, and `http://127.0.0.1:5173`.
+- **Live operational module API integrations:** Notifications, inventory, projects, requests, allocations/returns, bookings, damage reports, maintenance, admin users/RBAC, audit logs, dashboard reports, and Knowledge/assistant integrations remain pending. Auth views and the read-only authenticated profile are implemented.

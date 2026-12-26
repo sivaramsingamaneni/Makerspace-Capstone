@@ -47,7 +47,7 @@
 | `POST` | `/api/v1/auth/login` | Public (rate-limited) | Origin check | `LoginRequest {email, password}` | `200 LoginResponse {user, csrf_token, idle_expires_at, absolute_expires_at}` + sets `HttpOnly` cookie |
 | `POST` | `/api/v1/auth/logout` | Session | **Yes** | — | `200 LogoutResponse {detail}` + clears cookie |
 | `GET` | `/api/v1/auth/me` | Session | No | — | `200 MeResponse {user, roles, permissions, idle_expires_at, absolute_expires_at}` |
-| `GET` | `/api/v1/auth/csrf` | Session + Origin | No | — | `200 CsrfTokenResponse {csrf_token}` (rotates hash in DB) |
+| `GET` | `/api/v1/auth/csrf` | Session + Origin | No | — | `200 CsrfTokenResponse {csrf_token}` (stable session-bound token; reconciles the stored hash if needed) |
 
 ### 2.3 Users & RBAC (10)
 | Method | Path | Permission | CSRF | Query / Request | Response |
@@ -410,7 +410,8 @@ src/
 
 ## 8. Environment Variables & Local Development
 
-- **Frontend env (Next.js 16):** `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000` (all API calls append `/api/v1/...`).
+- **Frontend env (Next.js 16):** `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000/api/v1`. The value must include the `/api/v1` path prefix; frontend API wrapper paths are relative to this configured base and must not add `/api/v1` again. Endpoint tables and examples in this document show the full canonical `/api/v1/...` paths.
+- **Cookie hostname alignment:** The frontend and backend API URLs must use the same hostname for cookie-based authentication. When the frontend is accessed through `http://localhost:3000`, use `http://localhost:8000/api/v1`. When the frontend is accessed through `http://127.0.0.1:3000`, use `http://127.0.0.1:8000/api/v1`. Do not mix `localhost` and `127.0.0.1`.
 - **Backend env:** Copy `.env.example` → `.env` (never commit `.env`). Defaults allow `http://localhost:3000`, `http://127.0.0.1:3000`, `http://localhost:5173`, and `http://127.0.0.1:5173`.
 - **Start backend locally (single-worker MVP, once target DB is migrated & seeded):**
   ```powershell

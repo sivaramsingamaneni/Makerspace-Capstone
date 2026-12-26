@@ -175,7 +175,7 @@ const navigationItems: NavigationItem[] = [
     href: "/knowledge",
     group: "Knowledge",
     status: "planned",
-    backendSupported: false,
+    backendSupported: true,
   },
   {
     label: "Profile",

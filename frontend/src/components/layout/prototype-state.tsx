@@ -14,7 +14,7 @@ const PrototypeStateContext = createContext<PrototypeState | null>(null);
 export function PrototypeStateProvider({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const [demoMode, setDemoMode] = useState(true);
+  const [demoMode, setDemoMode] = useState(false);
   const [opaque, setOpaque] = useState(false);
 
   return (
