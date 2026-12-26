@@ -45,9 +45,18 @@ import {
 } from "./auth-workflow-handoff";
 import {
   beginSignOutIntent,
+  clearSignOutIntent,
   getSignOutIntent,
   recordSignOutOutcome,
 } from "./auth-signout-intent";
+import {
+  createPendingSignOutIntent,
+  removeInvalidPersistedSignOutIntent,
+  removePersistedSignOutIntent,
+  readPersistedSignOutIntent,
+  updatePersistedSignOutIntent,
+} from "./auth-signout-persistence";
+import type { ReadMarkerResult } from "./auth-signout-persistence";
 import {
   beginAuthRecoveryContext,
   clearAuthRecoveryContext,
@@ -87,6 +96,8 @@ type AuthContextValue = {
   continueSignOut: (
     options?: AuthRequestOptions,
   ) => Promise<ContinueSignOutResult | SignOutStatusResult>;
+  retrySignOutRecovery: () => Promise<void>;
+  cleanupConfirmedSignOut: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -165,6 +176,49 @@ function errorFromRecoveryContext(
   );
 }
 
+function signOutHydrationError(result: ReadMarkerResult): ApiError {
+  switch (result.kind) {
+    case "invalid":
+      return new ApiError(
+        "invalid-response",
+        "Sign-out recovery data could not be verified.",
+      );
+    case "storage-unavailable":
+      return new ApiError(
+        "network",
+        "Sign-out recovery storage is unavailable.",
+      );
+    case "storage-failure":
+      return new ApiError(
+        "network",
+        "Sign-out recovery storage could not be read.",
+      );
+    default:
+      return new ApiError("unknown", "Sign-out recovery requires verification.");
+  }
+}
+
+function commitSignOutRecoveryState(
+  commitState: (state: AuthState) => void,
+  intent: ReturnType<typeof getSignOutIntent>,
+): void {
+  commitState({
+    status: "recoverable-error",
+    session: null,
+    error:
+      intent?.error ??
+      new ApiError("unknown", "Sign out could not be confirmed."),
+    partialAuthentication: false,
+    csrfReady: false,
+    source: "logout",
+    signOutRequested: true,
+    expectedIdentity: intent?.expectedIdentity,
+    reconciliationStatus: intent?.reconciliationStatus,
+    recoveryClassification: intent?.recoveryClassification,
+    dispatchMayHaveStarted: intent?.dispatchMayHaveStarted,
+  });
+}
+
 export function AuthProvider({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
@@ -196,7 +250,57 @@ export function AuthProvider({
         return;
       }
 
-      const signOutIntent = getSignOutIntent();
+      const runtimeSignOutIntent = getSignOutIntent();
+      const persistedSignOut = readPersistedSignOutIntent();
+      const signOutIntent =
+        runtimeSignOutIntent ??
+        (persistedSignOut.kind === "present"
+          ? (() => {
+              const hydrated = beginSignOutIntent({
+                userId: persistedSignOut.marker.userId,
+              }, persistedSignOut.marker.intentId);
+              recordSignOutOutcome(hydrated.id, {
+                status: "unresolved",
+                persistenceCreatedAt: persistedSignOut.marker.createdAt,
+                persistedStatus: persistedSignOut.marker.status,
+                persistenceStale: persistedSignOut.age.kind === "stale",
+                error: new ApiError(
+                  "unknown",
+                  "Sign-out requires session verification.",
+                ),
+                dispatchMayHaveStarted: true,
+              });
+              return getSignOutIntent();
+            })()
+          : persistedSignOut.kind !== "absent"
+            ? (() => {
+                const hydrated = beginSignOutIntent();
+                recordSignOutOutcome(hydrated.id, {
+                  status: "unresolved",
+                persistenceRequired: true,
+                persistenceHydrationFailure: persistedSignOut.kind,
+                ...(persistedSignOut.kind === "invalid"
+                  ? { persistenceReceipt: persistedSignOut.receipt }
+                  : {}),
+                error: signOutHydrationError(persistedSignOut),
+                  dispatchMayHaveStarted: false,
+                });
+                return getSignOutIntent();
+              })()
+            : undefined);
+
+      if (
+        runtimeSignOutIntent &&
+        persistedSignOut.kind === "present" &&
+        runtimeSignOutIntent.persistenceIntentId &&
+        runtimeSignOutIntent.persistenceIntentId !==
+          persistedSignOut.marker.intentId
+      ) {
+        recordSignOutOutcome(runtimeSignOutIntent.id, {
+          persistenceSyncFailure: true,
+          persistenceHydrationFailure: "ownership-conflict",
+        });
+      }
       if (signOutIntent?.status === "pending") {
         commitState({
           status: "logging-out",
@@ -205,7 +309,7 @@ export function AuthProvider({
         });
         return;
       }
-      if (signOutIntent?.status === "confirmed") {
+      if (runtimeSignOutIntent?.status === "confirmed") {
         commitState({
           status: "unauthenticated",
           session: null,
@@ -215,21 +319,11 @@ export function AuthProvider({
         return;
       }
       if (signOutIntent?.status === "unresolved") {
-        commitState({
-          status: "recoverable-error",
-          session: null,
-          error:
-            signOutIntent.error ??
-            new ApiError("unknown", "Sign out could not be confirmed."),
-          partialAuthentication: false,
-          csrfReady: false,
-          source: "logout",
-          signOutRequested: true,
-          expectedIdentity: signOutIntent.expectedIdentity,
-          reconciliationStatus: signOutIntent.reconciliationStatus,
-          recoveryClassification: signOutIntent.recoveryClassification,
-          dispatchMayHaveStarted: signOutIntent.dispatchMayHaveStarted,
-        });
+        commitSignOutRecoveryState(commitState, signOutIntent);
+        return;
+      }
+
+      if (persistedSignOut.kind !== "absent") {
         return;
       }
 
@@ -493,9 +587,29 @@ export function AuthProvider({
           ? {
               userId: stateRef.current.session.user.id,
               email: stateRef.current.session.user.email.trim().toLowerCase(),
-            }
+          }
           : undefined;
-      const intent = beginSignOutIntent(expectedIdentity);
+      const persistence = createPendingSignOutIntent(
+        expectedIdentity?.userId ?? "",
+      );
+      if (persistence.kind !== "created") {
+        throw new LogoutOrchestrationError(
+          new ApiError(
+            "conflict",
+            "Sign out could not be started safely. Please try again.",
+          ),
+          {
+            phase: "admission",
+            classification: "operation-conflict",
+            dispatchMayHaveStarted: false,
+            csrfReady: false,
+          },
+        );
+      }
+      const intent = beginSignOutIntent(
+        expectedIdentity,
+        persistence.marker.intentId,
+      );
       const operationGeneration = ++operationGenerationRef.current;
       commitState({
         status: "logging-out",
@@ -504,8 +618,24 @@ export function AuthProvider({
       });
 
       const logoutWorkflow = (async () => {
+        const syncPersistence = (
+          status: "unresolved" | "confirmed",
+        ): void => {
+          if (!intent.persistenceIntentId) return;
+          const result = updatePersistedSignOutIntent(
+            intent.persistenceIntentId,
+            status,
+          );
+          if (result.kind !== "updated") {
+            recordSignOutOutcome(intent.id, {
+              persistenceSyncFailure: true,
+            });
+          }
+        };
+
         try {
           const result = await orchestrator.logout(options);
+          syncPersistence("confirmed");
           recordSignOutOutcome(intent.id, { status: "confirmed" });
 
           const isCurrentLifecycle =
@@ -525,6 +655,7 @@ export function AuthProvider({
           const logoutError =
             error instanceof LogoutOrchestrationError ? error : undefined;
           if (logoutError?.classification === "confirmed-invalid-session") {
+            syncPersistence("confirmed");
             recordSignOutOutcome(intent.id, { status: "confirmed" });
             const isCurrentLifecycle =
               mountedRef.current &&
@@ -540,6 +671,7 @@ export function AuthProvider({
             throw error;
           }
 
+          syncPersistence("unresolved");
           recordSignOutOutcome(intent.id, {
             status: "unresolved",
             classification:
@@ -720,6 +852,7 @@ export function AuthProvider({
       }
 
       const intentId = intent.id;
+      const persistenceIntentId = intent.persistenceIntentId;
       const expectedIdentity = intent.expectedIdentity;
       const lifecycleGeneration = lifecycleGenerationRef.current;
       const operationGeneration = ++operationGenerationRef.current;
@@ -748,6 +881,17 @@ export function AuthProvider({
           }
 
           if (result.status === "confirmed-invalid-session") {
+            if (persistenceIntentId && intent.persistedStatus !== "confirmed") {
+              const persistence = updatePersistedSignOutIntent(
+                persistenceIntentId,
+                "confirmed",
+              );
+              if (persistence.kind !== "updated") {
+                recordSignOutOutcome(intentId, {
+                  persistenceSyncFailure: true,
+                });
+              }
+            }
             recordSignOutOutcome(intentId, {
               status: "confirmed",
               reconciliationStatus: undefined,
@@ -769,6 +913,17 @@ export function AuthProvider({
             lifecycleGeneration === lifecycleGenerationRef.current &&
             operationGeneration === operationGenerationRef.current
           ) {
+            if (persistenceIntentId) {
+              const persistence = updatePersistedSignOutIntent(
+                persistenceIntentId,
+                "unresolved",
+              );
+              if (persistence.kind !== "updated") {
+                recordSignOutOutcome(intentId, {
+                  persistenceSyncFailure: true,
+                });
+              }
+            }
             const activeSessionError = new ApiError(
               "conflict",
               result.status === "active-session-unverified"
@@ -816,6 +971,17 @@ export function AuthProvider({
           const recoveryError =
             error instanceof RecoveryOrchestrationError ? error : undefined;
           if (getSignOutIntent()?.id !== intentId) throw error;
+          if (persistenceIntentId && intent.persistedStatus !== "confirmed") {
+            const persistence = updatePersistedSignOutIntent(
+              persistenceIntentId,
+              "unresolved",
+            );
+            if (persistence.kind !== "updated") {
+              recordSignOutOutcome(intentId, {
+                persistenceSyncFailure: true,
+              });
+            }
+          }
           recordSignOutOutcome(intentId, {
             status: "unresolved",
             error: normalizedError,
@@ -878,8 +1044,12 @@ export function AuthProvider({
       }
 
       const intentId = intent.id;
+      const persistenceIntentId = intent.persistenceIntentId;
       const expectedIdentity = intent.expectedIdentity;
-      if (!hasSufficientOriginalIdentity(expectedIdentity)) {
+      if (
+        !hasSufficientOriginalIdentity(expectedIdentity) ||
+        (intent.persistenceRequired && !persistenceIntentId)
+      ) {
         throw recoveryAdmissionError("continue-signout", "incompatible-state");
       }
       recordSignOutOutcome(intentId, {
@@ -904,6 +1074,18 @@ export function AuthProvider({
 
       const workflow = (async () => {
         try {
+          if (persistenceIntentId) {
+            const persisted = readPersistedSignOutIntent();
+            if (
+              persisted.kind !== "present" ||
+              persisted.marker.intentId !== persistenceIntentId
+            ) {
+              throw recoveryAdmissionError(
+                "continue-signout",
+                "incompatible-state",
+              );
+            }
+          }
           const result = await orchestrator.continueSignOut({
             ...options,
             expectedIdentity,
@@ -917,6 +1099,17 @@ export function AuthProvider({
             result.status === "confirmed-signout" ||
             result.status === "confirmed-invalid-session"
           ) {
+            if (persistenceIntentId) {
+              const persistence = updatePersistedSignOutIntent(
+                persistenceIntentId,
+                "confirmed",
+              );
+              if (persistence.kind !== "updated") {
+                recordSignOutOutcome(intentId, {
+                  persistenceSyncFailure: true,
+                });
+              }
+            }
             recordSignOutOutcome(intentId, {
               status: "confirmed",
             });
@@ -947,6 +1140,17 @@ export function AuthProvider({
           const recoveryError =
             error instanceof RecoveryOrchestrationError ? error : undefined;
           if (getSignOutIntent()?.id !== intentId) throw error;
+          if (persistenceIntentId) {
+            const persistence = updatePersistedSignOutIntent(
+              persistenceIntentId,
+              "unresolved",
+            );
+            if (persistence.kind !== "updated") {
+              recordSignOutOutcome(intentId, {
+                persistenceSyncFailure: true,
+              });
+            }
+          }
           recordSignOutOutcome(intentId, {
             status: "unresolved",
             error: normalizedError,
@@ -992,6 +1196,116 @@ export function AuthProvider({
     [orchestrator],
   );
 
+  const retrySignOutRecovery = useCallback(async (): Promise<void> => {
+    const intent = getSignOutIntent();
+    if (
+      !intent ||
+      intent.status !== "unresolved" ||
+      stateRef.current.status !== "recoverable-error" ||
+      stateRef.current.source !== "logout"
+    ) {
+      throw new ApiError(
+        "conflict",
+        "Sign-out recovery is not available in the current state.",
+      );
+    }
+
+    const persisted = readPersistedSignOutIntent();
+    if (persisted.kind === "present") {
+      if (
+        intent.persistenceIntentId &&
+        intent.persistenceIntentId !== persisted.marker.intentId
+      ) {
+        recordSignOutOutcome(intent.id, {
+          persistenceSyncFailure: true,
+          persistenceHydrationFailure: "ownership-conflict",
+          cleanupFailure: "ownership-mismatch",
+        });
+      } else {
+        recordSignOutOutcome(intent.id, {
+          persistenceIntentId: persisted.marker.intentId,
+          persistenceCreatedAt: persisted.marker.createdAt,
+          persistedStatus: persisted.marker.status,
+          persistenceStale: persisted.age.kind === "stale",
+          persistenceRequired: false,
+          persistenceHydrationFailure: undefined,
+          cleanupFailure: undefined,
+          expectedIdentity:
+            intent.expectedIdentity ?? { userId: persisted.marker.userId },
+          error: new ApiError(
+            "unknown",
+            "Sign-out requires session verification.",
+          ),
+        });
+      }
+    } else {
+      recordSignOutOutcome(intent.id, {
+        persistenceRequired: true,
+        persistenceHydrationFailure:
+          persisted.kind === "invalid"
+            ? "invalid"
+            : persisted.kind === "storage-unavailable"
+              ? "storage-unavailable"
+              : persisted.kind === "storage-failure"
+                ? "storage-failure"
+                : "ownership-conflict",
+        ...(persisted.kind === "invalid"
+          ? { persistenceReceipt: persisted.receipt }
+          : {}),
+        error: signOutHydrationError(persisted),
+      });
+    }
+
+    const refreshedIntent = getSignOutIntent();
+    if (refreshedIntent) {
+      commitSignOutRecoveryState(commitState, refreshedIntent);
+    }
+  }, []);
+
+  const cleanupConfirmedSignOut = useCallback(async (): Promise<void> => {
+    const intent = getSignOutIntent();
+    if (!intent || intent.status !== "confirmed") {
+      throw new ApiError(
+        "conflict",
+        "Confirmed sign-out cleanup is not available.",
+      );
+    }
+
+    let result:
+      | ReturnType<typeof removePersistedSignOutIntent>
+      | ReturnType<typeof removeInvalidPersistedSignOutIntent>;
+    if (intent.persistenceIntentId) {
+      result = removePersistedSignOutIntent(intent.persistenceIntentId);
+    } else if (intent.persistenceReceipt) {
+      result = removeInvalidPersistedSignOutIntent(intent.persistenceReceipt);
+    } else if (intent.persistenceRequired) {
+      result = { kind: "storage-unavailable" };
+    } else {
+      result = { kind: "absent" };
+    }
+
+    if (result.kind === "removed" || result.kind === "absent") {
+      clearSignOutIntent(intent.id);
+      return;
+    }
+
+    const failure =
+      result.kind === "ownership-mismatch"
+        ? "ownership-mismatch"
+        : result.kind === "invalid"
+          ? "invalid"
+          : result.kind === "storage-unavailable"
+            ? "storage-unavailable"
+            : "storage-failure";
+    recordSignOutOutcome(intent.id, {
+      cleanupFailure: failure,
+    });
+    throw new ApiError(
+      "network",
+      "Sign-out completed, but cleanup could not be finished. Please retry.",
+    );
+  }, []);
+
   const contextValue = useMemo<AuthContextValue>(() => {
     const session = state.status === "authenticated" ? state.session : null;
 
@@ -1015,9 +1329,13 @@ export function AuthProvider({
       recoverAuthentication,
       reconcileSignOut,
       continueSignOut,
+      retrySignOutRecovery,
+      cleanupConfirmedSignOut,
     };
   }, [
     continueSignOut,
+    retrySignOutRecovery,
+    cleanupConfirmedSignOut,
     login,
     logout,
     recoverAuthentication,

@@ -4,10 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { LoginRequest } from "@/types/auth";
 import { useAuth } from "@/providers/auth-provider";
-import {
-  clearSignOutIntent,
-  getSignOutIntent,
-} from "@/providers/auth-signout-intent";
+import { getSignOutIntent } from "@/providers/auth-signout-intent";
 import { LoginForm } from "./login-form";
 import { loginErrorMessage } from "./login-error";
 import {
@@ -104,9 +101,11 @@ export function LoginScreen() {
   const router = useRouter();
   const {
     continueSignOut,
+    cleanupConfirmedSignOut,
     login,
     recoverAuthentication,
     reconcileSignOut,
+    retrySignOutRecovery,
     state,
     status,
   } = useAuth();
@@ -115,13 +114,31 @@ export function LoginScreen() {
   const [formError, setFormError] = useState<string>();
   const [recoveryActionPending, setRecoveryActionPending] = useState(false);
   const [recoveryActionError, setRecoveryActionError] = useState<string>();
+  const [cleanupError, setCleanupError] = useState<string>();
+  const [cleanupComplete, setCleanupComplete] = useState(false);
+  const cleanupAttemptedRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
 
     const confirmedIntent = getSignOutIntent();
-    if (confirmedIntent?.status === "confirmed") {
-      clearSignOutIntent(confirmedIntent.id);
+    if (
+      confirmedIntent?.status === "confirmed" &&
+      !cleanupAttemptedRef.current &&
+      !cleanupComplete
+    ) {
+      cleanupAttemptedRef.current = true;
+      void cleanupConfirmedSignOut()
+        .then(() => {
+          if (mountedRef.current) setCleanupComplete(true);
+        })
+        .catch(() => {
+          if (mountedRef.current) {
+            setCleanupError(
+              "Sign-out completed, but cleanup could not be finished. Please retry.",
+            );
+          }
+        });
     }
 
     if (status === "authenticated" && !navigationStartedRef.current) {
@@ -132,7 +149,7 @@ export function LoginScreen() {
     return () => {
       mountedRef.current = false;
     };
-  }, [router, status]);
+  }, [cleanupComplete, cleanupConfirmedSignOut, router, status]);
 
   function navigateToWorkspace() {
     if (!mountedRef.current || navigationStartedRef.current) return;
@@ -207,6 +224,41 @@ export function LoginScreen() {
     }
   }
 
+  async function handleRetryStorageRecovery(): Promise<void> {
+    if (!mountedRef.current || recoveryActionPending) return;
+    setRecoveryActionError(undefined);
+    setRecoveryActionPending(true);
+    try {
+      await retrySignOutRecovery();
+    } catch {
+      if (mountedRef.current) {
+        setRecoveryActionError(
+          "Sign-out recovery storage could not be verified. Please try again.",
+        );
+      }
+    } finally {
+      if (mountedRef.current) setRecoveryActionPending(false);
+    }
+  }
+
+  async function handleRetryCleanup(): Promise<void> {
+    if (!mountedRef.current || recoveryActionPending) return;
+    setCleanupError(undefined);
+    setRecoveryActionPending(true);
+    try {
+      await cleanupConfirmedSignOut();
+      if (mountedRef.current) setCleanupComplete(true);
+    } catch {
+      if (mountedRef.current) {
+        setCleanupError(
+          "Sign-out completed, but cleanup could not be finished. Please retry.",
+        );
+      }
+    } finally {
+      if (mountedRef.current) setRecoveryActionPending(false);
+    }
+  }
+
   async function handleContinueSignOut(): Promise<void> {
     if (
       !mountedRef.current ||
@@ -234,6 +286,45 @@ export function LoginScreen() {
   }
 
   const presentation = getAuthPresentation(state);
+
+  const currentSignOutIntent = getSignOutIntent();
+  const signOutRecovery =
+    state.status === "recoverable-error" && state.source === "logout"
+      ? getSignOutRecoveryPresentation(
+          state.reconciliationStatus,
+          state.recoveryClassification,
+          currentSignOutIntent?.persistenceHydrationFailure,
+          currentSignOutIntent?.cleanupFailure,
+          currentSignOutIntent?.persistenceStale,
+        )
+      : undefined;
+
+  if (
+    currentSignOutIntent?.status === "confirmed" &&
+    !cleanupComplete
+  ) {
+    return (
+      <AuthStatePanel
+        heading={
+          currentSignOutIntent.cleanupFailure
+            ? "Sign-out completed"
+            : "You’re signed out"
+        }
+        description={
+          cleanupError ??
+          (currentSignOutIntent.cleanupFailure
+            ? "Your session has ended, but cleanup still needs to be completed."
+            : "Your session has ended. Securely completing sign-out cleanup.")
+        }
+        loading={recoveryActionPending}
+        action={{
+          label: recoveryActionPending ? "Retrying…" : "Retry cleanup",
+          onClick: () => void handleRetryCleanup(),
+          disabled: recoveryActionPending,
+        }}
+      />
+    );
+  }
 
   if (presentation === "initializing") {
     return (
@@ -296,32 +387,29 @@ export function LoginScreen() {
       state.source,
       state.recoveryClassification,
     );
-    const signOutRecovery =
-      state.source === "logout"
-        ? getSignOutRecoveryPresentation(
-            state.reconciliationStatus,
-            state.recoveryClassification,
-          )
-        : undefined;
     const recoveryAction =
       state.source === "logout"
         ? signOutRecovery?.primaryAction === "continue-signout"
-          ? {
-              label: "Continue sign out",
-            }
-          : {
-              label: "Check sign-out status",
-            }
+          ? { label: "Continue sign out" }
+          : signOutRecovery?.primaryAction === "retry-storage"
+            ? { label: "Retry storage recovery" }
+            : signOutRecovery?.primaryAction === "retry-cleanup"
+              ? { label: "Retry cleanup" }
+              : { label: "Check sign-out status" }
         : recoveryActionMessage(state.source);
     const recoveryActionHandler =
       state.source === "logout"
         ? signOutRecovery?.primaryAction === "continue-signout"
           ? handleContinueSignOut
-          : handleCheckSignOutStatus
+          : signOutRecovery?.primaryAction === "retry-storage"
+            ? handleRetryStorageRecovery
+            : signOutRecovery?.primaryAction === "retry-cleanup"
+              ? handleRetryCleanup
+              : handleCheckSignOutStatus
         : handleRecovery;
     return (
       <AuthStatePanel
-        heading={signOutRecovery?.heading ?? message.heading}
+          heading={signOutRecovery?.heading ?? message.heading}
         description={
           recoveryActionError ??
           signOutRecovery?.description ??

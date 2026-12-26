@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Bell, ChevronDown, LogOut, Menu } from "lucide-react";
 import { useAuth } from "@/providers/auth-provider";
+import { getDisplayName, getInitials } from "@/lib/auth/identity";
 import { getNavigationItemForPath } from "./navigation-config";
 import { usePrototypeState } from "./prototype-state";
 import {
@@ -27,16 +28,21 @@ export function WorkspaceHeader({
 }) {
   const { demoMode } = usePrototypeState();
   const {
+    cleanupConfirmedSignOut,
     continueSignOut,
     logout,
     reconcileSignOut,
+    retrySignOutRecovery,
     state,
     status,
+    user,
   } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const currentItem = getNavigationItemForPath(pathname);
   const isOverview = pathname === "/";
+  const displayName = getDisplayName(user?.full_name);
+  const initials = getInitials(user?.full_name);
   const mountedRef = useRef(true);
   const navigationStartedRef = useRef(false);
   const feedbackRef = useRef<HTMLElement | null>(null);
@@ -52,15 +58,20 @@ export function WorkspaceHeader({
     state.signOutRequested;
   const confirmedSignOutPending =
     getSignOutIntent()?.status === "confirmed";
+  const signOutIntent = getSignOutIntent();
   const signOutRecoveryActive =
     state.status === "recovering" && state.recovery.source === "logout";
   const signOutRecoveryPresentation = logoutUnresolved
     ? getSignOutRecoveryPresentation(
         state.reconciliationStatus,
         state.recoveryClassification,
+        signOutIntent?.persistenceHydrationFailure,
+        signOutIntent?.cleanupFailure,
+        signOutIntent?.persistenceStale,
       )
     : undefined;
   const signOutBlocked =
+    status === "initializing" ||
     status === "logging-out" ||
     logoutUnresolved ||
     signOutRecoveryActive ||
@@ -127,6 +138,41 @@ export function WorkspaceHeader({
       requestConfirmedSignOutNavigationRetry(confirmedIntent.id)
     ) {
       router.replace("/login");
+    }
+  }
+
+  async function handleRetryStorageRecovery(): Promise<void> {
+    if (!mountedRef.current || signOutRecoveryPending) return;
+    setSignOutRecoveryError(undefined);
+    setSignOutRecoveryPending(true);
+    try {
+      await retrySignOutRecovery();
+    } catch {
+      if (mountedRef.current) {
+        setSignOutRecoveryError(
+          "Sign-out recovery storage could not be verified. Please try again.",
+        );
+      }
+    } finally {
+      if (mountedRef.current) setSignOutRecoveryPending(false);
+    }
+  }
+
+  async function handleRetryCleanup(): Promise<void> {
+    if (!mountedRef.current || signOutRecoveryPending) return;
+    setSignOutRecoveryError(undefined);
+    setSignOutRecoveryPending(true);
+    try {
+      await cleanupConfirmedSignOut();
+      router.replace("/login");
+    } catch {
+      if (mountedRef.current) {
+        setSignOutRecoveryError(
+          "Sign-out completed, but cleanup could not be finished. Please retry.",
+        );
+      }
+    } finally {
+      if (mountedRef.current) setSignOutRecoveryPending(false);
     }
   }
 
@@ -247,10 +293,16 @@ export function WorkspaceHeader({
               tabIndex={-1}
               className="max-w-[250px] text-right text-xs leading-4 text-danger"
             >
-              <span className="block font-medium">You&apos;re signed out.</span>
-              <span className="block">
-                Your session has ended. Return to the sign-in page to continue.
-              </span>
+                <span className="block font-medium">
+                  {signOutIntent?.cleanupFailure
+                    ? "Sign-out completed."
+                    : "You&apos;re signed out."}
+                </span>
+                <span className="block">
+                  {signOutIntent?.cleanupFailure
+                    ? "Cleanup still needs to be completed."
+                    : "Your session has ended. Return to the sign-in page to continue."}
+                </span>
             </div>
           ) : signOutMessage || signOutRecoveryPresentation ? (
             <div
@@ -272,10 +324,18 @@ export function WorkspaceHeader({
           {confirmedSignOutPending ? (
             <button
               type="button"
-              onClick={handleReturnToSignIn}
+              onClick={
+                signOutIntent?.cleanupFailure
+                  ? () => void handleRetryCleanup()
+                  : handleReturnToSignIn
+              }
               className="inline-flex h-10 items-center rounded-md bg-accent px-3 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
-              Return to sign in
+              {signOutIntent?.cleanupFailure
+                ? signOutRecoveryPending
+                  ? "Retrying…"
+                  : "Retry cleanup"
+                : "Return to sign in"}
             </button>
           ) : null}
           {signOutRecoveryPresentation ? (
@@ -289,6 +349,28 @@ export function WorkspaceHeader({
                   className="inline-flex h-10 items-center rounded-md bg-accent px-3 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {signOutRecoveryPending ? "Continuing…" : "Continue sign out"}
+                </button>
+              ) : signOutRecoveryPresentation.primaryAction ===
+                "retry-storage" ? (
+                <button
+                  type="button"
+                  onClick={() => void handleRetryStorageRecovery()}
+                  disabled={signOutRecoveryPending || signOutRecoveryActive}
+                  className="inline-flex h-10 items-center rounded-md bg-accent px-3 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {signOutRecoveryPending
+                    ? "Retrying…"
+                    : "Retry storage recovery"}
+                </button>
+              ) : signOutRecoveryPresentation.primaryAction ===
+                "retry-cleanup" ? (
+                <button
+                  type="button"
+                  onClick={() => void handleRetryCleanup()}
+                  disabled={signOutRecoveryPending || signOutRecoveryActive}
+                  className="inline-flex h-10 items-center rounded-md bg-accent px-3 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {signOutRecoveryPending ? "Retrying…" : "Retry cleanup"}
                 </button>
               ) : (
                 <button
@@ -366,15 +448,15 @@ export function WorkspaceHeader({
             </Link>
             <Link
               href="/profile"
-              aria-label="Open user profile"
-              title="Open user profile"
+              aria-label={`Open profile for ${displayName}`}
+              title={user?.email ?? "Open user profile"}
               className="flex h-10 items-center gap-2 rounded-md px-1.5 text-left hover:bg-white/60"
             >
               <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-xs font-semibold text-accent-foreground">
-                MS
+                {initials}
               </span>
               <span className="hidden text-xs font-medium text-foreground sm:block">
-                Studio preview
+                {displayName}
               </span>
               <ChevronDown
                 size={15}

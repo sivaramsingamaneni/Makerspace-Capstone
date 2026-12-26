@@ -113,6 +113,7 @@ afterEach(async () => {
   cleanup();
   await waitForAuthenticationWorkflow(getPendingAuthenticationWorkflow());
   clearCsrfToken();
+  window.sessionStorage.removeItem("makerspace.auth.signout.v1");
   resetAuthRecoveryContextForTests();
   resetSignOutIntentForTests();
   apiMocks.login.mockReset();
@@ -127,6 +128,9 @@ describe("mounted WorkspaceHeader sign-out recovery", () => {
     const user = userEvent.setup();
     apiMocks.logout.mockResolvedValue(logoutResponse());
     await reachAuthenticatedHeader();
+
+    expect(screen.getByText("Synthetic User A")).toBeTruthy();
+    expect(screen.getByText("SA")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Sign out" }));
 

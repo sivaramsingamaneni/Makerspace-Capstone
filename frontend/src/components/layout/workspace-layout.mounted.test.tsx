@@ -5,7 +5,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AuthRequestOptions } from "@/lib/api/auth";
 import { clearCsrfToken } from "@/lib/auth/csrf-store";
-import { createAbortAwareDeferred } from "@/test/deferred";
+import { createAbortAwareDeferred, createDeferred } from "@/test/deferred";
 import {
   csrfResponse,
   currentUserResponseFor,
@@ -77,6 +77,7 @@ afterEach(async () => {
   cleanup();
   await waitForAuthenticationWorkflow(getPendingAuthenticationWorkflow());
   clearCsrfToken();
+  window.sessionStorage.removeItem("makerspace.auth.signout.v1");
   resetAuthRecoveryContextForTests();
   resetSignOutIntentForTests();
   apiMocks.login.mockReset();
@@ -87,6 +88,25 @@ afterEach(async () => {
 });
 
 describe("mounted WorkspaceLayout sign-out boundaries", () => {
+  it("blocks workspace interaction while startup hydration is pending", async () => {
+    const currentUser = createDeferred<ReturnType<typeof currentUserResponseFor>>();
+    apiMocks.getCurrentUser.mockReturnValueOnce(currentUser.promise);
+    renderWorkspace();
+
+    expect(screen.getByRole("main").getAttribute("aria-busy")).toBe("true");
+    expect(screen.getByRole("main").hasAttribute("inert")).toBe(true);
+    expect(
+      screen.getByRole("button", { name: "Open navigation" }).hasAttribute("disabled"),
+    ).toBe(true);
+    expect(apiMocks.refreshCsrf).not.toHaveBeenCalled();
+
+    currentUser.resolve(currentUserResponseFor(syntheticUserA));
+    apiMocks.refreshCsrf.mockResolvedValueOnce(csrfResponse());
+    await waitFor(() => {
+      expect(screen.getByRole("main").getAttribute("aria-busy")).toBe("false");
+    });
+  });
+
   it("allows normal workspace interaction before sign-out begins", async () => {
     const user = userEvent.setup();
     const action = vi.fn();

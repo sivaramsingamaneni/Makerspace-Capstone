@@ -18,6 +18,7 @@ import {
   getPendingAuthenticationWorkflow,
   waitForAuthenticationWorkflow,
 } from "@/providers/auth-workflow-handoff";
+import { SIGN_OUT_STORAGE_KEY } from "@/providers/auth-signout-persistence";
 import { AuthProvider } from "@/providers/auth-provider";
 import { createAbortAwareDeferred } from "@/test/deferred";
 import {
@@ -95,6 +96,7 @@ afterEach(async () => {
   cleanup();
   await waitForAuthenticationWorkflow(getPendingAuthenticationWorkflow());
   clearCsrfToken();
+  window.sessionStorage.removeItem("makerspace.auth.signout.v1");
   resetAuthRecoveryContextForTests();
   resetSignOutIntentForTests();
   apiMocks.login.mockReset();
@@ -562,5 +564,50 @@ describe("mounted LoginScreen and LoginForm", () => {
     expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
     expect(apiMocks.logout).not.toHaveBeenCalled();
     expect(apiMocks.refreshCsrf).not.toHaveBeenCalled();
+  });
+
+  it("retries terminal marker cleanup without repeating backend mutations", async () => {
+    const intent = beginSignOutIntent(
+      { userId: syntheticUserA.id },
+      "intent-cleanup-000001",
+    );
+    recordSignOutOutcome(intent.id, { status: "confirmed" });
+    const originalStorage = window.sessionStorage;
+    originalStorage.setItem(
+      SIGN_OUT_STORAGE_KEY,
+      JSON.stringify({
+        schemaVersion: 1,
+        intentId: "intent-cleanup-000001",
+        status: "confirmed",
+        createdAt: Date.now(),
+        userId: syntheticUserA.id,
+      }),
+    );
+    const storageGetter = vi
+      .spyOn(window, "sessionStorage", "get")
+      .mockReturnValue({
+        getItem: (key: string) => originalStorage.getItem(key),
+        setItem: (key: string, value: string) =>
+          originalStorage.setItem(key, value),
+        removeItem: () => {
+          throw new Error("synthetic cleanup failure");
+        },
+      } as unknown as Storage);
+
+    const user = userEvent.setup();
+    renderLoginScreen();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Retry cleanup" })).toBeTruthy();
+    });
+    expect(screen.queryByLabelText("Email address")).toBeNull();
+
+    storageGetter.mockRestore();
+    await user.click(screen.getByRole("button", { name: "Retry cleanup" }));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Email address")).toBeTruthy();
+    });
+    expect(apiMocks.logout).not.toHaveBeenCalled();
+    expect(apiMocks.refreshCsrf).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem(SIGN_OUT_STORAGE_KEY)).toBeNull();
   });
 });

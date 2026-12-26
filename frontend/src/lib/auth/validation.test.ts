@@ -18,7 +18,7 @@ const validUser = {
 };
 
 const validTimestamp = "2026-12-24T12:00:00.123456+05:30";
-const validToken = "A".repeat(43);
+const validToken = "a".repeat(64);
 
 describe("authentication response validators", () => {
   it("validates backend-shaped responses and discards unknown fields", () => {
@@ -80,6 +80,21 @@ describe("authentication response validators", () => {
     expect(() => validateLogoutResponse({})).toThrow();
     expect(() => validateCsrfTokenResponse({ csrf_token: "invalid" }))
       .toThrow();
+    expect(() => validateCsrfTokenResponse({
+      csrf_token: "A".repeat(43),
+    })).toThrow();
+    expect(() => validateCsrfTokenResponse({
+      csrf_token: "a".repeat(63),
+    })).toThrow();
+    expect(() => validateCsrfTokenResponse({
+      csrf_token: `${"a".repeat(63)}g`,
+    })).toThrow();
+  });
+
+  it("accepts the backend CSRF format: lowercase hexadecimal, exactly 64 characters", () => {
+    expect(validateCsrfTokenResponse({
+      csrf_token: "0123456789abcdef".repeat(4),
+    }).csrf_token).toBe("0123456789abcdef".repeat(4));
   });
 
   it("rejects impossible timestamps and accepts backend-supported timestamps", () => {

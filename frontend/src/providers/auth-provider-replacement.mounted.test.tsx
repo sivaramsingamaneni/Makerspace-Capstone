@@ -30,6 +30,10 @@ import {
   resetSignOutIntentForTests,
 } from "./auth-signout-intent";
 import { AuthProvider, useAuth } from "./auth-provider";
+import {
+  readPersistedSignOutIntent,
+  SIGN_OUT_STORAGE_KEY,
+} from "./auth-signout-persistence";
 import { WorkspaceHeader } from "@/components/layout/workspace-header";
 import { PrototypeStateProvider } from "@/components/layout/prototype-state";
 import { LoginScreen } from "@/features/auth/components/login-screen";
@@ -108,7 +112,13 @@ function AuthProbe() {
       </button>
       <button
         type="button"
-        onClick={() => void logout().catch(() => undefined)}
+        onClick={() => {
+          try {
+            void logout().catch(() => undefined);
+          } catch {
+            // Admission failures are asserted through state and API mocks.
+          }
+        }}
       >
         Probe logout
       </button>
@@ -189,6 +199,7 @@ afterEach(async () => {
   cleanup();
   await waitForAuthenticationWorkflow(getPendingAuthenticationWorkflow());
   clearCsrfToken();
+  window.sessionStorage.removeItem("makerspace.auth.signout.v1");
   resetAuthRecoveryContextForTests();
   resetSignOutIntentForTests();
   apiMocks.login.mockReset();
@@ -199,6 +210,386 @@ afterEach(async () => {
 });
 
 describe("mounted AuthProvider replacement and navigation lifecycle", () => {
+  it("persists pending sign-out before dispatch and captures the original user ID", async () => {
+    const pendingLogout = createDeferred<ReturnType<typeof logoutResponse>>();
+    apiMocks.logout.mockReturnValueOnce(pendingLogout.promise);
+    const user = userEvent.setup();
+    await reachAuthenticatedProvider();
+
+    await user.click(screen.getByRole("button", { name: "Probe logout" }));
+    await waitFor(() => {
+      expect(apiMocks.logout).toHaveBeenCalledTimes(1);
+      expect(stateSnapshot().status).toBe("logging-out");
+    });
+
+    const persisted = readPersistedSignOutIntent();
+    expect(persisted.kind).toBe("present");
+    if (persisted.kind === "present") {
+      expect(persisted.marker.status).toBe("pending");
+      expect(persisted.marker.userId).toBe(syntheticUserA.id);
+      expect(getSignOutIntent()?.persistenceIntentId).toBe(
+        persisted.marker.intentId,
+      );
+    }
+    pendingLogout.resolve(logoutResponse());
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("unauthenticated");
+    });
+  });
+
+  it("hydrates an existing marker without overwriting it or restoring a session", async () => {
+    const existing = {
+      schemaVersion: 1,
+      intentId: "intent-existing-000001",
+      status: "unresolved",
+      createdAt: Date.now(),
+      userId: syntheticUserA.id,
+    };
+    window.sessionStorage.setItem(SIGN_OUT_STORAGE_KEY, JSON.stringify(existing));
+    renderProvider();
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("recoverable-error");
+    });
+    expect(apiMocks.logout).not.toHaveBeenCalled();
+    expect(apiMocks.getCurrentUser).not.toHaveBeenCalled();
+    expect(apiMocks.refreshCsrf).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem(SIGN_OUT_STORAGE_KEY)).toBe(
+      JSON.stringify(existing),
+    );
+  });
+
+  it("treats a persisted pending marker as unresolved recovery", async () => {
+    const pending = {
+      schemaVersion: 1,
+      intentId: "intent-pending-000001",
+      status: "pending" as const,
+      createdAt: Date.now(),
+      userId: syntheticUserA.id,
+    };
+    window.sessionStorage.setItem(
+      SIGN_OUT_STORAGE_KEY,
+      JSON.stringify(pending),
+    );
+    renderProvider();
+
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("recoverable-error");
+    });
+    expect(getSignOutIntent()).toMatchObject({
+      status: "unresolved",
+      persistedStatus: "pending",
+      expectedIdentity: { userId: syntheticUserA.id },
+    });
+    expect(apiMocks.getCurrentUser).not.toHaveBeenCalled();
+    expect(apiMocks.logout).not.toHaveBeenCalled();
+  });
+
+  it("hydrates a persisted confirmed marker as unresolved verification", async () => {
+    const confirmed = {
+      schemaVersion: 1,
+      intentId: "intent-confirmed-000001",
+      status: "confirmed" as const,
+      createdAt: Date.now(),
+      userId: syntheticUserA.id,
+    };
+    window.sessionStorage.setItem(
+      SIGN_OUT_STORAGE_KEY,
+      JSON.stringify(confirmed),
+    );
+
+    renderProvider();
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("recoverable-error");
+    });
+    expect(stateSnapshot().expectedUserId).toBe(syntheticUserA.id);
+    expect(getSignOutIntent()).toMatchObject({
+      status: "unresolved",
+      persistedStatus: "confirmed",
+      persistenceIntentId: confirmed.intentId,
+    });
+    expect(apiMocks.getCurrentUser).not.toHaveBeenCalled();
+    expect(apiMocks.logout).not.toHaveBeenCalled();
+    expect(apiMocks.refreshCsrf).not.toHaveBeenCalled();
+  });
+
+  it("keeps invalid marker data in conservative recovery without restoration", async () => {
+    window.sessionStorage.setItem(SIGN_OUT_STORAGE_KEY, "{malformed");
+    renderProvider();
+
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("recoverable-error");
+    });
+    expect(getSignOutIntent()).toMatchObject({
+      status: "unresolved",
+      persistenceRequired: true,
+      persistenceHydrationFailure: "invalid",
+    });
+    expect(apiMocks.getCurrentUser).not.toHaveBeenCalled();
+    expect(apiMocks.refreshCsrf).not.toHaveBeenCalled();
+  });
+
+  it("keeps storage read failure in conservative recovery", async () => {
+    const storageGetter = vi.spyOn(window, "sessionStorage", "get").mockReturnValue({
+      getItem: () => {
+        throw new Error("synthetic storage read failure");
+      },
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    } as unknown as Storage);
+
+    renderProvider();
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("recoverable-error");
+    });
+    expect(getSignOutIntent()).toMatchObject({
+      status: "unresolved",
+      persistenceRequired: true,
+      persistenceHydrationFailure: "storage-failure",
+    });
+    expect(apiMocks.getCurrentUser).not.toHaveBeenCalled();
+    expect(apiMocks.refreshCsrf).not.toHaveBeenCalled();
+    storageGetter.mockRestore();
+  });
+
+  it("supports read-only reconciliation after persisted user-ID hydration", async () => {
+    const marker = {
+      schemaVersion: 1,
+      intentId: "intent-reconcile-000001",
+      status: "unresolved" as const,
+      createdAt: Date.now(),
+      userId: syntheticUserA.id,
+    };
+    window.sessionStorage.setItem(
+      SIGN_OUT_STORAGE_KEY,
+      JSON.stringify(marker),
+    );
+    apiMocks.getCurrentUser.mockResolvedValueOnce(
+      currentUserResponseFor(syntheticUserA),
+    );
+    renderProvider();
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("recoverable-error");
+    });
+
+    await screen.getByRole("button", { name: "Probe reconcile" }).click();
+    await waitFor(() => {
+      expect(stateSnapshot().reconciliationStatus).toBe("active-session");
+    });
+    expect(apiMocks.getCurrentUser).toHaveBeenCalledTimes(1);
+    expect(apiMocks.logout).not.toHaveBeenCalled();
+    expect(apiMocks.refreshCsrf).not.toHaveBeenCalled();
+  });
+
+  it("rejects continuation after a hydrated identity mismatch", async () => {
+    const marker = {
+      schemaVersion: 1,
+      intentId: "intent-mismatch-000001",
+      status: "unresolved" as const,
+      createdAt: Date.now(),
+      userId: syntheticUserA.id,
+    };
+    window.sessionStorage.setItem(
+      SIGN_OUT_STORAGE_KEY,
+      JSON.stringify(marker),
+    );
+    apiMocks.getCurrentUser.mockResolvedValueOnce(
+      currentUserResponseFor(syntheticUserB),
+    );
+    renderProvider();
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("recoverable-error");
+    });
+
+    await screen.getByRole("button", { name: "Probe reconcile" }).click();
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("recoverable-error");
+    });
+    expect(stateSnapshot().reconciliationStatus).toBe("");
+    expect(apiMocks.logout).not.toHaveBeenCalled();
+    expect(apiMocks.refreshCsrf).not.toHaveBeenCalled();
+  });
+
+  it("requires a new reconciliation after a simulated reload", async () => {
+    const marker = {
+      schemaVersion: 1,
+      intentId: "intent-reload-000001",
+      status: "unresolved" as const,
+      createdAt: Date.now(),
+      userId: syntheticUserA.id,
+    };
+    window.sessionStorage.setItem(
+      SIGN_OUT_STORAGE_KEY,
+      JSON.stringify(marker),
+    );
+    apiMocks.getCurrentUser.mockResolvedValueOnce(
+      currentUserResponseFor(syntheticUserA),
+    );
+    const view = renderProvider("first-document");
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("recoverable-error");
+    });
+    await screen.getByRole("button", { name: "Probe reconcile" }).click();
+    await waitFor(() => {
+      expect(stateSnapshot().reconciliationStatus).toBe("active-session");
+    });
+
+    resetSignOutIntentForTests();
+    view.rerender(
+      <AuthProvider key="new-document">
+        <AuthProbe />
+      </AuthProvider>,
+    );
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("recoverable-error");
+    });
+    expect(stateSnapshot().reconciliationStatus).toBe("");
+    expect(apiMocks.getCurrentUser).toHaveBeenCalledTimes(1);
+    expect(apiMocks.logout).not.toHaveBeenCalled();
+  });
+
+  it("does not dispatch logout when the initial marker write fails", async () => {
+    const storageGetter = vi
+      .spyOn(window, "sessionStorage", "get")
+      .mockReturnValue({
+        getItem: () => null,
+        setItem: () => {
+          throw new Error("synthetic storage failure");
+        },
+        removeItem: () => undefined,
+      } as unknown as Storage);
+    const user = userEvent.setup();
+    await reachAuthenticatedProvider();
+
+    await user.click(screen.getByRole("button", { name: "Probe logout" }));
+    expect(apiMocks.logout).not.toHaveBeenCalled();
+    expect(apiMocks.refreshCsrf).toHaveBeenCalledTimes(1);
+    expect(stateSnapshot().status).toBe("authenticated");
+    storageGetter.mockRestore();
+  });
+
+  it("synchronizes unresolved and confirmed marker outcomes", async () => {
+    apiMocks.logout.mockRejectedValueOnce(
+      new ApiError("network", "Synthetic transport failure."),
+    );
+    const user = userEvent.setup();
+    await reachAuthenticatedProvider();
+    await user.click(screen.getByRole("button", { name: "Probe logout" }));
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("recoverable-error");
+    });
+    let persisted = readPersistedSignOutIntent();
+    expect(persisted.kind).toBe("present");
+    if (persisted.kind === "present") {
+      expect(persisted.marker.status).toBe("unresolved");
+    }
+
+    apiMocks.getCurrentUser.mockResolvedValueOnce(
+      currentUserResponseFor(syntheticUserA),
+    );
+    await user.click(screen.getByRole("button", { name: "Probe reconcile" }));
+    await waitFor(() => {
+      expect(stateSnapshot().reconciliationStatus).toBe("active-session");
+    });
+    apiMocks.getCurrentUser.mockResolvedValueOnce(
+      currentUserResponseFor(syntheticUserA),
+    );
+    apiMocks.refreshCsrf.mockResolvedValueOnce(csrfResponse());
+    apiMocks.logout.mockResolvedValueOnce(logoutResponse());
+    await user.click(screen.getByRole("button", { name: "Probe continue sign out" }));
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("unauthenticated");
+    });
+    persisted = readPersistedSignOutIntent();
+    expect(persisted.kind).toBe("present");
+    if (persisted.kind === "present") {
+      expect(persisted.marker.status).toBe("confirmed");
+    }
+  });
+
+  it("synchronizes a confirmed invalid-session outcome", async () => {
+    apiMocks.logout.mockRejectedValueOnce(
+      new ApiError("unauthorized", "Synthetic missing session.", { status: 401 }),
+    );
+    const user = userEvent.setup();
+    await reachAuthenticatedProvider();
+    await user.click(screen.getByRole("button", { name: "Probe logout" }));
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("unauthenticated");
+    });
+    const persisted = readPersistedSignOutIntent();
+    expect(persisted.kind).toBe("present");
+    if (persisted.kind === "present") {
+      expect(persisted.marker.status).toBe("confirmed");
+    }
+  });
+
+  it("keeps a confirmed runtime outcome authoritative when marker synchronization fails", async () => {
+    const pendingLogout = createDeferred<ReturnType<typeof logoutResponse>>();
+    apiMocks.logout.mockReturnValueOnce(pendingLogout.promise);
+    const user = userEvent.setup();
+    await reachAuthenticatedProvider();
+    await user.click(screen.getByRole("button", { name: "Probe logout" }));
+    await waitFor(() => {
+      expect(apiMocks.logout).toHaveBeenCalledTimes(1);
+    });
+
+    const originalStorage = window.sessionStorage;
+    const originalMarker = originalStorage.getItem(SIGN_OUT_STORAGE_KEY);
+    const storageGetter = vi.spyOn(window, "sessionStorage", "get").mockReturnValue({
+      getItem: () => originalMarker,
+      setItem: () => {
+        throw new Error("synthetic synchronization failure");
+      },
+      removeItem: () => undefined,
+    } as unknown as Storage);
+    pendingLogout.resolve(logoutResponse());
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("unauthenticated");
+    });
+    expect(getSignOutIntent()?.status).toBe("confirmed");
+    expect(getSignOutIntent()?.persistenceSyncFailure).toBe(true);
+    storageGetter.mockRestore();
+    expect(originalStorage.getItem(SIGN_OUT_STORAGE_KEY)).toBe(originalMarker);
+  });
+
+  it("does not let an obsolete completion update a newer persisted marker", async () => {
+    const pendingLogout = createDeferred<ReturnType<typeof logoutResponse>>();
+    apiMocks.logout.mockReturnValueOnce(pendingLogout.promise);
+    const user = userEvent.setup();
+    await reachAuthenticatedProvider();
+    await user.click(screen.getByRole("button", { name: "Probe logout" }));
+    await waitFor(() => {
+      expect(apiMocks.logout).toHaveBeenCalledTimes(1);
+    });
+
+    const current = JSON.parse(
+      window.sessionStorage.getItem(SIGN_OUT_STORAGE_KEY)!,
+    ) as {
+      schemaVersion: 1;
+      intentId: string;
+      status: "pending" | "unresolved" | "confirmed";
+      createdAt: number;
+      userId: string;
+    };
+    const newer = {
+      ...current,
+      intentId: "intent-newer-00000001",
+      status: "pending" as const,
+    };
+    window.sessionStorage.setItem(
+      SIGN_OUT_STORAGE_KEY,
+      JSON.stringify(newer),
+    );
+    pendingLogout.resolve(logoutResponse());
+    await waitFor(() => {
+      expect(stateSnapshot().status).toBe("unauthenticated");
+    });
+    expect(readPersistedSignOutIntent()).toMatchObject({
+      kind: "present",
+      marker: newer,
+    });
+  });
+
   it("cancels a pending login across provider replacement without resubmission", async () => {
     const user = userEvent.setup();
     const pendingLogin = createDeferred<ReturnType<typeof loginResponseFor>>();

@@ -17,6 +17,7 @@ function WorkspaceFrame({
   const { opaque } = usePrototypeState();
   const { state, status } = useAuth();
   const signOutBlocked =
+    status === "initializing" ||
     status === "logging-out" ||
     (state.status === "recovering" &&
       state.recovery.source === "logout") ||
@@ -126,6 +127,8 @@ function WorkspaceFrame({
                 <p className="rounded-md border border-border bg-white px-4 py-3 text-sm font-medium text-foreground shadow-sm">
                   {status === "logging-out"
                     ? "Signing out…"
+                    : status === "initializing"
+                      ? "Checking sign-out state…"
                     : "Sign out could not be confirmed."}
                 </p>
               </div>

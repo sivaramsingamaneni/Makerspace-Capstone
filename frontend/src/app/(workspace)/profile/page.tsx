@@ -1,5 +1,5 @@
-import { ModulePage } from "@/components/layout/module-page";
+import { ProfilePage } from "@/components/profile/profile-page";
 
 export default function ProfileRoute() {
-  return <ModulePage href="/profile" />;
+  return <ProfilePage />;
 }

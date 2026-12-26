@@ -11,7 +11,7 @@ import {
 } from "./csrf-store";
 import { createAuthCoordinator } from "./auth-coordinator";
 
-const validToken = "A".repeat(43);
+const validToken = "a".repeat(64);
 
 describe("csrf-store", () => {
   beforeEach(() => {
@@ -29,7 +29,7 @@ describe("csrf-store", () => {
     setCsrfToken(validToken);
     expect(getCsrfToken()).toBe(validToken);
 
-    const replacement = "B".repeat(43);
+    const replacement = "b".repeat(64);
     setCsrfToken(replacement);
     expect(getCsrfToken()).toBe(replacement);
 
@@ -41,11 +41,13 @@ describe("csrf-store", () => {
     for (const value of [
       "",
       " ",
-      "A".repeat(42),
-      "A".repeat(44),
-      `${"A".repeat(42)} `,
-      `${"A".repeat(42)}!`,
-      `${"A".repeat(42)}\n`,
+      "a".repeat(63),
+      "a".repeat(65),
+      `${"a".repeat(63)} `,
+      `${"a".repeat(63)}!`,
+      `${"a".repeat(63)}\n`,
+      "A".repeat(43),
+      `${"a".repeat(63)}g`,
     ]) {
       expect(() => setCsrfToken(value)).toThrow("format is invalid");
     }
@@ -79,10 +81,10 @@ describe("csrf-store", () => {
 
     const secondCoordinator = createAuthCoordinator();
     const second = secondCoordinator.acquire("restoration");
-    const replacement = "B".repeat(43);
+    const replacement = "b".repeat(64);
     commitCsrfToken(second, replacement);
 
-    expect(() => commitCsrfToken(first, "C".repeat(43))).toThrow();
+    expect(() => commitCsrfToken(first, "c".repeat(64))).toThrow();
     expect(() => clearCsrfTokenForOperation(first)).toThrow();
     expect(getCsrfToken()).toBe(replacement);
 
@@ -105,7 +107,7 @@ describe("csrf-store", () => {
   it("does not let an old cancellation clear a newer token", () => {
     const firstCoordinator = createAuthCoordinator();
     const first = firstCoordinator.acquire("login");
-    const original = "A".repeat(43);
+    const original = "a".repeat(64);
     commitCsrfToken(first, original);
     const firstSnapshot = getCsrfTokenSnapshot();
 
@@ -114,7 +116,7 @@ describe("csrf-store", () => {
 
     const secondCoordinator = createAuthCoordinator();
     const second = secondCoordinator.acquire("restoration");
-    const newer = "B".repeat(43);
+    const newer = "b".repeat(64);
     commitCsrfToken(second, newer);
 
     invalidateCsrfTokenIfUnchanged(first, firstSnapshot);
@@ -127,7 +129,7 @@ describe("csrf-store", () => {
   it("invalidates an unchanged token before releasing its owned operation", () => {
     const coordinator = createAuthCoordinator();
     const operation = coordinator.acquire("login");
-    const original = "A".repeat(43);
+    const original = "a".repeat(64);
     commitCsrfToken(operation, original);
     const snapshot = getCsrfTokenSnapshot();
 
@@ -174,9 +176,9 @@ describe("csrf-store", () => {
 
     const nextCoordinator = createAuthCoordinator();
     const next = nextCoordinator.acquire("restoration");
-    const newerReceipt = commitCsrfToken(next, "B".repeat(43));
+    const newerReceipt = commitCsrfToken(next, "b".repeat(64));
     invalidateCsrfCommit(receipt);
-    expect(getCsrfToken()).toBe("B".repeat(43));
+    expect(getCsrfToken()).toBe("b".repeat(64));
 
     invalidateCsrfCommit(newerReceipt);
     next.release();
@@ -210,7 +212,7 @@ describe("csrf-store", () => {
     const secondCoordinator = createAuthCoordinator();
     const second = secondCoordinator.acquire("recovery");
     invalidateCsrfCommit(receipt);
-    const replacement = "B".repeat(43);
+    const replacement = "b".repeat(64);
     commitCsrfToken(second, replacement);
     second.release();
 

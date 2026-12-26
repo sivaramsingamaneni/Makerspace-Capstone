@@ -3,16 +3,34 @@ import type {
   ExpectedAuthIdentity,
   LogoutFailureClassification,
 } from "@/lib/auth/auth-orchestration";
+import type { InvalidMarkerReceipt } from "./auth-signout-persistence";
 
 export type SignOutIntentStatus = "pending" | "confirmed" | "unresolved";
 
 export type SignOutIntent = {
   id: number;
+  persistenceIntentId?: string;
+  persistenceCreatedAt?: number;
+  persistenceRequired?: boolean;
+  persistedStatus?: SignOutIntentStatus;
+  persistenceStale?: boolean;
+  persistenceHydrationFailure?:
+    | "invalid"
+    | "storage-unavailable"
+    | "storage-failure"
+    | "ownership-conflict";
+  persistenceReceipt?: InvalidMarkerReceipt;
+  cleanupFailure?:
+    | "storage-unavailable"
+    | "storage-failure"
+    | "ownership-mismatch"
+    | "invalid";
   status: SignOutIntentStatus;
   classification?: LogoutFailureClassification;
   error?: ApiError;
   dispatchMayHaveStarted?: boolean;
   navigationRequested?: boolean;
+  persistenceSyncFailure?: boolean;
   expectedIdentity?: ExpectedAuthIdentity;
   reconciliationStatus?: "active-session" | "active-session-unverified";
   recoveryClassification?: "identity-mismatch" | "identity-unavailable";
@@ -35,12 +53,14 @@ function normalizeIdentity(
 
 export function beginSignOutIntent(
   expectedIdentity?: ExpectedAuthIdentity,
+  persistenceIntentId?: string,
 ): SignOutIntent {
   const normalizedIdentity = normalizeIdentity(expectedIdentity);
   const intent: SignOutIntent = {
     id: ++nextIntentId,
     status: "pending",
     expectedIdentity: normalizedIdentity,
+    ...(persistenceIntentId ? { persistenceIntentId } : {}),
   };
   currentIntent = intent;
   return intent;
@@ -52,7 +72,7 @@ export function getSignOutIntent(): SignOutIntent | undefined {
 
 export function recordSignOutOutcome(
   intentId: number,
-  outcome: Omit<SignOutIntent, "id">,
+  outcome: Partial<Omit<SignOutIntent, "id">>,
 ): boolean {
   if (currentIntent?.id !== intentId) return false;
   const nextIdentity = normalizeIdentity(outcome.expectedIdentity);

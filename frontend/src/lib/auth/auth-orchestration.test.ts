@@ -15,7 +15,7 @@ import type {
 } from "@/types/auth";
 import type { AuthRequestOptions } from "../api/auth";
 
-const token = "A".repeat(43);
+const token = "a".repeat(64);
 const expiry = "2026-12-24T12:00:00+00:00";
 const loginUser = {
   id: "00000000-0000-0000-0000-000000000000",
@@ -119,9 +119,9 @@ describe("login orchestration", () => {
     result.invalidateCsrf();
     expect(getCsrfToken()).toBeNull();
 
-    setCsrfToken("B".repeat(43));
+    setCsrfToken("b".repeat(64));
     result.invalidateCsrf();
-    expect(getCsrfToken()).toBe("B".repeat(43));
+    expect(getCsrfToken()).toBe("b".repeat(64));
   });
 
   it("does not resolve before /me completes", async () => {
@@ -234,7 +234,7 @@ describe("login orchestration", () => {
   });
 
   it("clears a pre-existing token on uncertain login failure but preserves it on rejection", async () => {
-    const tokenBeforeAttempt = "B".repeat(43);
+    const tokenBeforeAttempt = "b".repeat(64);
     setCsrfToken(tokenBeforeAttempt);
     const uncertainApi = apiStubs();
     uncertainApi.login.mockRejectedValue(
@@ -714,7 +714,7 @@ describe("login orchestration", () => {
 
       await Promise.resolve();
       orchestrator.dispose();
-      resolveCsrf({ csrf_token: "B".repeat(43) });
+      resolveCsrf({ csrf_token: "b".repeat(64) });
 
       await expect(request).rejects.toMatchObject({
         classification: "cancelled",
@@ -745,7 +745,7 @@ describe("login orchestration", () => {
       result.invalidateCsrf();
       expect(getCsrfToken()).toBeNull();
 
-      const newer = "B".repeat(43);
+      const newer = "b".repeat(64);
       setCsrfToken(newer);
       result.invalidateCsrf();
       expect(getCsrfToken()).toBe(newer);
@@ -806,7 +806,7 @@ describe("login orchestration", () => {
     it("refreshes missing CSRF once and retries logout", async () => {
       const api = apiStubs();
       clearCsrfToken();
-      const replacement = "B".repeat(43);
+      const replacement = "b".repeat(64);
       api.refreshCsrf.mockResolvedValue({ csrf_token: replacement });
       const orchestrator = createLoginOrchestrator(api);
 
@@ -972,7 +972,7 @@ describe("login orchestration", () => {
     it("clears a replacement CSRF token when cancellation follows refresh", async () => {
       const api = apiStubs();
       clearCsrfToken();
-      const replacement = "B".repeat(43);
+      const replacement = "b".repeat(64);
       api.refreshCsrf.mockResolvedValue({ csrf_token: replacement });
       let resolveLogout: (value: LogoutResponse) => void = () => undefined;
       api.logout.mockImplementation(

@@ -7,7 +7,7 @@ import type {
 } from "@/types/auth";
 
 const expiry = "2030-01-01T00:00:00.000Z";
-const csrfToken = "A".repeat(43);
+const csrfToken = "a".repeat(64);
 
 export const syntheticUserA: AuthUser = {
   id: "00000000-0000-0000-0000-000000000001",

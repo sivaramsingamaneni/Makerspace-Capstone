@@ -7,14 +7,42 @@ export type SignOutNavigationDecision = "navigate" | "stay";
 export type SignOutRecoveryPresentation = {
   heading: string;
   description: string;
-  primaryAction: "check-status" | "continue-signout";
+  primaryAction:
+    | "check-status"
+    | "continue-signout"
+    | "retry-storage"
+    | "retry-cleanup";
   secondaryAction?: "check-status";
 };
 
 export function getSignOutRecoveryPresentation(
   reconciliationStatus?: "active-session" | "active-session-unverified",
   recoveryClassification?: "identity-mismatch" | "identity-unavailable",
+  persistenceHydrationFailure?: string,
+  cleanupFailure?: string,
+  stale = false,
 ): SignOutRecoveryPresentation {
+  if (cleanupFailure) {
+    return {
+      heading: "Sign out completed",
+      description:
+        "Your session has ended, but sign-out cleanup could not be completed.",
+      primaryAction: "retry-cleanup",
+    };
+  }
+
+  if (persistenceHydrationFailure) {
+    return {
+      heading: stale
+        ? "Sign-out recovery is still required"
+        : "Sign-out recovery needs attention",
+      description: stale
+        ? "This sign-out request is older than expected. Verify the current session before continuing."
+        : "We could not safely verify sign-out recovery data. Retry storage recovery before continuing.",
+      primaryAction: "retry-storage",
+    };
+  }
+
   if (recoveryClassification === "identity-mismatch") {
     return {
       heading: "Session identity changed",
@@ -102,6 +130,18 @@ export function signOutFailureMessage(error: unknown): {
   heading: string;
   description: string;
 } {
+  if (
+    error instanceof LogoutOrchestrationError &&
+    error.phase === "admission" &&
+    !error.dispatchMayHaveStarted
+  ) {
+    return {
+      heading: "Sign out could not start",
+      description:
+        "Sign out was not started safely. Your current session remains active. Please try again.",
+    };
+  }
+
   if (
     error instanceof LogoutOrchestrationError &&
     error.classification === "confirmed-pre-mutation-rejection"

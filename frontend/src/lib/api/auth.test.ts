@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getCurrentUser, login, logout, refreshCsrf } from "./auth";
 import { clearCsrfToken, getCsrfToken, setCsrfToken } from "../auth/csrf-store";
 
-const token = "A".repeat(43);
+const token = "a".repeat(64);
 const expiry = "2026-12-24T12:00:00+00:00";
 const user = {
   id: "00000000-0000-0000-0000-000000000000",
@@ -100,7 +100,7 @@ describe("authentication API functions", () => {
   it("returns validated CSRF data without mutating memory", async () => {
     setCsrfToken(token);
     vi.mocked(fetch).mockResolvedValueOnce(
-      response({ csrf_token: "B".repeat(43) }),
+      response({ csrf_token: "b".repeat(64) }),
     );
     await refreshCsrf();
     expect(getCsrfToken()).toBe(token);
@@ -112,6 +112,21 @@ describe("authentication API functions", () => {
       kind: "invalid-response",
     });
     expect(getCsrfToken()).toBe(token);
+  });
+
+  it("accepts stable repeated CSRF retrieval without rotating the token", async () => {
+    const stableToken = "0123456789abcdef".repeat(4);
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ csrf_token: stableToken }))
+      .mockResolvedValueOnce(response({ csrf_token: stableToken }));
+
+    const first = await refreshCsrf();
+    const second = await refreshCsrf();
+
+    expect(first.csrf_token).toBe(stableToken);
+    expect(second.csrf_token).toBe(stableToken);
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
+    expect(getCsrfToken()).toBeNull();
   });
 
   it("preserves CSRF on uncertain refresh outcomes for the coordinator", async () => {

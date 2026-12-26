@@ -4,11 +4,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { X } from "lucide-react";
 import type { RefObject } from "react";
+import { useAuth } from "@/providers/auth-provider";
 import {
   isNavigationItemActive,
   navigationGroups,
   settingsNavigationItem,
 } from "./navigation-config";
+import { isPermissionRequirementSatisfied, getWorkspaceRoutePolicy } from "@/lib/auth/permission-policy";
 
 export function Sidebar({
   onClose,
@@ -18,6 +20,24 @@ export function Sidebar({
   closeButtonRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const pathname = usePathname();
+  const { permissions, status } = useAuth();
+  const isAuthenticated = status === "authenticated";
+  const visibleGroups = navigationGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => {
+        const policy = getWorkspaceRoutePolicy(item.href);
+        return (
+          policy !== undefined &&
+          isPermissionRequirementSatisfied(
+            policy.requirement,
+            permissions,
+            isAuthenticated,
+          )
+        );
+      }),
+    }))
+    .filter((group) => group.items.length > 0);
 
   return (
     <aside className="studio-glass flex h-full w-[240px] shrink-0 flex-col border-r px-4 py-5">
@@ -56,7 +76,7 @@ export function Sidebar({
         </div>
 
         <div className="space-y-7 overflow-y-auto">
-          {navigationGroups.map((group) => (
+          {visibleGroups.map((group) => (
             <div key={group.label}>
               <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-strong">
                 {group.label}

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiRequest } from "./client";
 import { getCsrfToken, setCsrfToken } from "../auth/csrf-store";
 
-const token = "A".repeat(43);
+const token = "a".repeat(64);
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

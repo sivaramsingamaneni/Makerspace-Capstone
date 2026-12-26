@@ -39,7 +39,9 @@ export function ModulePlaceholder({
             </h2>
             <p className="mt-2 text-sm leading-6 text-muted-strong">
               {isPlanned
-                ? "This route reserves the workspace for a future capability. No backend endpoint is documented for this module yet."
+                ? item.backendSupported
+                  ? "This frontend route reserves the workspace for a future capability. Backend APIs exist, but their frontend integration is not implemented yet."
+                  : "This route reserves the workspace for a future capability. No backend endpoint is documented for this module yet."
                 : "The route and workspace context are ready. Data loading, permissions, and workflow interactions will be connected in a later implementation step."}
             </p>
             <p className="mt-4 text-xs font-medium uppercase tracking-[0.08em] text-accent">

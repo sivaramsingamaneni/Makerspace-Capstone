@@ -102,6 +102,7 @@ afterEach(async () => {
   cleanup();
   await waitForAuthenticationWorkflow(getPendingAuthenticationWorkflow());
   clearCsrfToken();
+  window.sessionStorage.removeItem("makerspace.auth.signout.v1");
   resetAuthRecoveryContextForTests();
   resetSignOutIntentForTests();
   apiMocks.login.mockReset();
