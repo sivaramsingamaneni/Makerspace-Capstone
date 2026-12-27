@@ -187,6 +187,7 @@ def complete_maintenance(
             inspected_by=staff.id,
             inspected_at=payload.inspected_at,
             inspection_notes=payload.inspection_notes,
+            restored_condition=payload.restored_condition,
         )
     except (NotFoundError, ConflictError, ValidationError) as exc:
         raise _map_err(db, exc) from exc

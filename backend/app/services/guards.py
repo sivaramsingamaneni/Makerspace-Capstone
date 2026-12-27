@@ -7,13 +7,23 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.catalog import ResourceAsset
+from app.models.catalog import Resource, ResourceAsset
 from app.models.identity import User
 from app.models.projects import Project
 from app.services.errors import ConflictError, InactiveUserError, NotFoundError, ValidationError
 
 TERMINAL_PROJECT_STATUSES = ("completed", "cancelled")
 BOOKABLE_USAGE_MODES = ("onsite_only", "both")
+NON_OPERATIONAL_CONDITIONS: frozenset[str] = frozenset({"damaged", "unusable"})
+RESTORABLE_CONDITIONS: frozenset[str] = frozenset({"new", "good", "fair"})
+
+
+def require_active_resource(resource: Resource) -> None:
+    """Reject new outbound activity against an inactive resource (INV-004)."""
+    if not resource.is_active:
+        raise ConflictError(
+            f"Resource '{resource.id}' is inactive and cannot accept new activity."
+        )
 
 
 def require_active_user(
@@ -103,6 +113,10 @@ def assert_asset_bookable(
     if asset.status != "available":
         raise ConflictError(
             f"Asset '{asset.id}' in status '{asset.status}' is not eligible for booking."
+        )
+    if asset.condition in NON_OPERATIONAL_CONDITIONS:
+        raise ConflictError(
+            f"Asset '{asset.id}' in condition '{asset.condition}' is not eligible for booking."
         )
     if asset.max_booking_duration_minutes is not None:
         duration_minutes = (end_time - start_time).total_seconds() / 60.0

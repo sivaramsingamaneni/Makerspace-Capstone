@@ -17,7 +17,12 @@ from app.models.maintenance import (
 )
 from app.services.audit import record_audit_log
 from app.services.errors import ConflictError, NotFoundError, ValidationError
-from app.services.guards import lock_assets, require_active_user
+from app.services.guards import (
+    NON_OPERATIONAL_CONDITIONS,
+    RESTORABLE_CONDITIONS,
+    lock_assets,
+    require_active_user,
+)
 from app.services.inventory import InventoryService, lock_resources
 
 ACTIVE_BOOKING_STATUSES = ("approved", "checked_in")
@@ -183,6 +188,7 @@ class MaintenanceService:
         inspected_by: uuid.UUID,
         inspected_at: datetime,
         inspection_notes: str | None = None,
+        restored_condition: str | None = None,
     ) -> MaintenanceRecord:
         """Complete maintenance and restore asset ONLY if inspection passed and clear (X5)."""
         if actual_end < actual_start:
@@ -193,6 +199,10 @@ class MaintenanceService:
             raise ValidationError(f"Invalid inspection_outcome: '{inspection_outcome}'.")
         if inspected_at < actual_end:
             raise ValidationError("inspected_at cannot precede actual_end.")
+        if restored_condition is not None and restored_condition not in RESTORABLE_CONDITIONS:
+            raise ValidationError(
+                f"restored_condition must be one of {sorted(RESTORABLE_CONDITIONS)}."
+            )
 
         require_active_user(session, inspected_by, "Inspector")
 
@@ -246,24 +256,37 @@ class MaintenanceService:
                         MaintenanceRecord.status.in_(ACTIVE_MAINTENANCE_STATUSES),
                     )
                 ).first()
-                if other_damage is None and other_maint is None and asset.status != "available":
-                    resource = lock_resources(session, [asset.resource_id])[asset.resource_id]
-                    asset.status = "available"
-                    if resource.unavailable_qty >= Decimal(1):
-                        InventoryService.apply_movement(
-                            session,
-                            resource_id=resource.id,
-                            asset_id=asset.id,
-                            movement_type="maintenance_complete",
-                            quantity=Decimal(1),
-                            unavailable_delta=Decimal(-1),
-                            actor_id=inspected_by,
-                            reason=f"Passed inspection for maintenance {record.id}",
-                            reference_type="maintenance_record",
-                            reference_id=record.id,
-                            locked_resource=resource,
-                        )
-                    restored = True
+                if (
+                    other_damage is None
+                    and other_maint is None
+                    and asset.status not in ("available", "retired", "lost")
+                ):
+                    if (
+                        asset.condition in NON_OPERATIONAL_CONDITIONS
+                        and restored_condition is None
+                    ):
+                        # INV-003: keep damaged/unusable asset unavailable without condition reset.
+                        pass
+                    else:
+                        resource = lock_resources(session, [asset.resource_id])[asset.resource_id]
+                        if restored_condition is not None:
+                            asset.condition = restored_condition
+                        asset.status = "available"
+                        if resource.unavailable_qty >= Decimal(1):
+                            InventoryService.apply_movement(
+                                session,
+                                resource_id=resource.id,
+                                asset_id=asset.id,
+                                movement_type="maintenance_complete",
+                                quantity=Decimal(1),
+                                unavailable_delta=Decimal(-1),
+                                actor_id=inspected_by,
+                                reason=f"Passed inspection for maintenance {record.id}",
+                                reference_type="maintenance_record",
+                                reference_id=record.id,
+                                locked_resource=resource,
+                            )
+                        restored = True
             else:
                 # failed or conditional_hold: asset must remain unavailable
                 if asset.status == "available":

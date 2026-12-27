@@ -17,7 +17,11 @@ from app.services.errors import (
     NotFoundError,
     ValidationError,
 )
-from app.services.guards import require_active_user, require_open_project
+from app.services.guards import (
+    require_active_resource,
+    require_active_user,
+    require_open_project,
+)
 from app.services.inventory import (
     InventoryService,
     available_quantity,
@@ -239,6 +243,7 @@ class AllocationService:
         _check_allocation_idempotency(session, scoped_key)
 
         resource = lock_resources(session, [resource_id])[resource_id]
+        require_active_resource(resource)
         if resource.usage_mode not in ("take_away", "both"):
             raise ValidationError("onsite_only resources cannot be allocated for take-away.")
         if available_quantity(resource) < allocated_qty:

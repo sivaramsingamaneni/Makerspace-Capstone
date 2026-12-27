@@ -157,6 +157,7 @@ class ResolveDamagePayload(BaseModel):
     status: Literal["resolved", "written_off"]
     resolution_notes: str = Field(min_length=1, max_length=4000)
     restore_asset_if_clear: bool = False
+    restored_condition: Literal["new", "good", "fair"] | None = None
 
 
 class DamageReportResponse(BaseModel):
@@ -217,6 +218,7 @@ class CompleteMaintenancePayload(BaseModel):
     inspection_outcome: Literal["passed", "failed", "conditional_hold"]
     inspected_at: datetime
     inspection_notes: str | None = Field(default=None, max_length=4000)
+    restored_condition: Literal["new", "good", "fair"] | None = None
 
 
 class MaintenanceRecordResponse(BaseModel):

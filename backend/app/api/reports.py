@@ -72,6 +72,15 @@ def get_dashboard_summary(
         ).scalar_one()
     )
 
+    out_of_stock_count = int(
+        db.execute(
+            select(func.count(Resource.id)).where(
+                Resource.is_active.is_(True),
+                (Resource.on_hand_qty - Resource.reserved_qty - Resource.unavailable_qty) <= 0,
+            )
+        ).scalar_one()
+    )
+
     pending_requests = int(
         db.execute(
             select(func.count(ResourceRequest.id)).where(
@@ -113,6 +122,7 @@ def get_dashboard_summary(
             total_unavailable_qty=Decimal(inv_row[4]),
             total_available_qty=Decimal(inv_row[5]),
             low_stock_count=low_stock_count,
+            out_of_stock_count=out_of_stock_count,
         ),
         pending_requests_count=pending_requests,
         active_allocations_count=active_allocations,

@@ -16,7 +16,7 @@ from app.services.errors import (
     NotFoundError,
     ValidationError,
 )
-from app.services.guards import require_active_user
+from app.services.guards import NON_OPERATIONAL_CONDITIONS, require_active_user
 from app.services.inventory import InventoryService, format_idempotency_key, lock_resources
 from app.services.notifications import emit_notification
 
@@ -161,6 +161,11 @@ class ReturnService:
             movement_type = "consumable_adjustment"
         else:
             # return_condition == "good"
+            if asset is not None and asset.condition in NON_OPERATIONAL_CONDITIONS:
+                raise ConflictError(
+                    f"Asset '{asset.id}' in condition '{asset.condition}' cannot be returned "
+                    "as 'good'; use damage or maintenance workflow to clear its condition."
+                )
             allocation.returned_qty = allocation.returned_qty + returned_qty
             on_hand_delta = returned_qty
             allocated_delta = -returned_qty

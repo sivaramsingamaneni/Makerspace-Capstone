@@ -22,7 +22,13 @@ from app.models.maintenance import DamageReport, MaintenanceRecord
 from app.models.requests import ResourceAllocation
 from app.services.audit import record_audit_log
 from app.services.errors import ConflictError, NotFoundError, ValidationError
-from app.services.guards import BOOKABLE_USAGE_MODES, lock_assets, require_active_user
+from app.services.guards import (
+    BOOKABLE_USAGE_MODES,
+    NON_OPERATIONAL_CONDITIONS,
+    lock_assets,
+    require_active_resource,
+    require_active_user,
+)
 from app.services.inventory import InventoryService, format_idempotency_key, lock_resources
 
 _UNSET: Any = object()
@@ -109,13 +115,16 @@ class AssetService:
                 "for newly registered available assets."
             )
 
-        scoped_key = format_idempotency_key("stock_receipt", idempotency_key)
+        scoped_key = (
+            format_idempotency_key(f"stock_receipt:{actor_id.hex[:12]}", idempotency_key)
+            if idempotency_key is not None
+            else None
+        )
         if scoped_key is not None and len(scoped_key) > 100:
-            raise ValidationError(
-                "Scoped idempotency_key exceeds maximum length of 100 characters."
-            )
+            scoped_key = None  # Durable idempotency_records stores full key up to 128 chars.
 
         res = lock_resources(session, [resource_id])[resource_id]
+        require_active_resource(res)
         if res.resource_type not in SERIALIZED_RESOURCE_TYPES:
             raise ValidationError(
                 "Serialized assets can only be registered under 'asset' or 'reusable_tool' "
@@ -217,6 +226,18 @@ class AssetService:
             )
 
         new_is_bookable = asset.is_bookable if is_bookable is None else is_bookable
+        new_condition = asset.condition if condition is None else condition
+        if condition is not None and condition not in VALID_CONDITIONS:
+            raise ValidationError(f"Invalid condition: '{condition}'.")
+        if new_condition in NON_OPERATIONAL_CONDITIONS and asset.status == "available":
+            raise ConflictError(
+                "Cannot mark an 'available' asset as damaged or unusable via metadata update; "
+                "use the damage or maintenance workflow."
+            )
+        if new_condition in NON_OPERATIONAL_CONDITIONS and new_is_bookable:
+            raise ConflictError(
+                f"Assets in condition '{new_condition}' cannot be marked bookable."
+            )
         new_max_dur = (
             asset.max_booking_duration_minutes
             if max_booking_duration_minutes is _UNSET
@@ -332,11 +353,13 @@ class AssetService:
         require_active_user(session, actor_id, "Actor")
         clean_reason = _clean_required(reason, "reason", 2000)
 
-        scoped_key = format_idempotency_key("retirement_disposal", idempotency_key)
+        scoped_key = (
+            format_idempotency_key(f"retirement_disposal:{actor_id.hex[:12]}", idempotency_key)
+            if idempotency_key is not None
+            else None
+        )
         if scoped_key is not None and len(scoped_key) > 100:
-            raise ValidationError(
-                "Scoped idempotency_key exceeds maximum length of 100 characters."
-            )
+            scoped_key = None  # Durable idempotency_records stores full key up to 128 chars.
 
         # Match global lock ordering: lock parent resource first, then asset.
         owner_res_id = session.execute(

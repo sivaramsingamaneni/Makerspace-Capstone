@@ -280,15 +280,60 @@ def test_category_crud_hierarchy_permissions_and_soft_deactivate(
             == 422
         )
 
-        # Soft-deactivate parent leaves child active with unchanged parent_id
+        # Deactivating parent while active children exist is blocked (409)
+        assert (
+            c.post(f"/api/v1/inventory/categories/{root_id}/deactivate", headers=h).status_code
+            == 409
+        )
+
+        # Deactivating bottom-up (leaf -> child -> root) succeeds without cascading
+        assert (
+            c.post(f"/api/v1/inventory/categories/{grand_id}/deactivate", headers=h).status_code
+            == 200
+        )
+        assert (
+            c.post(f"/api/v1/inventory/categories/{child_id}/deactivate", headers=h).status_code
+            == 200
+        )
         r_deact = c.post(f"/api/v1/inventory/categories/{root_id}/deactivate", headers=h)
         assert r_deact.status_code == 200
         assert r_deact.json()["is_active"] is False
 
-        child_after = c.get(f"/api/v1/inventory/categories/{child_id}").json()
-        assert child_after["is_active"] is True
-        assert child_after["parent_id"] == root_id
+        # Reactivating child while root is inactive is blocked (409)
+        assert (
+            c.post(
+                f"/api/v1/inventory/categories/{child_id}/reactivate",
+                json={"reason": "Should fail inactive parent"},
+                headers=h,
+            ).status_code
+            == 409
+        )
 
+        # Reactivating root succeeds; child stays inactive (no cascade)
+        r_react = c.post(
+            f"/api/v1/inventory/categories/{root_id}/reactivate",
+            json={"reason": "Reopened shop"},
+            headers=h,
+        )
+        assert r_react.status_code == 200
+        assert r_react.json()["is_active"] is True
+        assert c.get(f"/api/v1/inventory/categories/{child_id}").json()["is_active"] is False
+
+        # Second reactivate is idempotent
+        assert (
+            c.post(
+                f"/api/v1/inventory/categories/{root_id}/reactivate",
+                json={"reason": "Already active"},
+                headers=h,
+            ).status_code
+            == 200
+        )
+
+        # Deactivating root again requires deactivating nothing (child already inactive)
+        assert (
+            c.post(f"/api/v1/inventory/categories/{root_id}/deactivate", headers=h).status_code
+            == 200
+        )
         # Second deactivate is idempotent
         assert (
             c.post(f"/api/v1/inventory/categories/{root_id}/deactivate", headers=h).status_code

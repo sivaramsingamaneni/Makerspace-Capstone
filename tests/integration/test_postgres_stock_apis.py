@@ -18,6 +18,7 @@ from app.main import create_app
 from app.models import (
     AuditLog,
     Category,
+    IdempotencyRecord,
     InventoryMovement,
     Permission,
     Resource,
@@ -517,6 +518,7 @@ def test_stock_receipts_adjustments_idempotency_concurrency_and_append_only(
             assert actions.count("inventory.stock_adjusted") == 3  # neg + admin + loss
     finally:
         with Session(pg_engine) as cl:
+            cl.execute(delete(IdempotencyRecord))
             cl.execute(delete(AuditLog).where(AuditLog.actor_id.in_(user_ids)))
             cl.execute(delete(InventoryMovement))
             cl.execute(delete(Resource))

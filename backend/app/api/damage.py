@@ -196,6 +196,7 @@ def resolve_damage_report(
             status=payload.status,
             resolution_notes=payload.resolution_notes,
             restore_asset_if_clear=payload.restore_asset_if_clear,
+            restored_condition=payload.restored_condition,
         )
     except (NotFoundError, ConflictError, ValidationError) as exc:
         raise _map_err(db, exc) from exc

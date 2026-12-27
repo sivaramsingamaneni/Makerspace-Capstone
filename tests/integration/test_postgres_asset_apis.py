@@ -19,6 +19,7 @@ from app.models import (
     AuditLog,
     Category,
     DamageReport,
+    IdempotencyRecord,
     InventoryMovement,
     MachineBooking,
     MaintenanceRecord,
@@ -521,6 +522,7 @@ def test_asset_registration_metadata_update_and_retirement(
             assert {"asset.registered", "asset.updated", "asset.retired"}.issubset(actions)
     finally:
         with Session(pg_engine) as cl:
+            cl.execute(delete(IdempotencyRecord))
             cl.execute(delete(AuditLog).where(AuditLog.actor_id.in_(user_ids)))
             cl.execute(delete(MaintenanceRecord))
             cl.execute(delete(DamageReport))

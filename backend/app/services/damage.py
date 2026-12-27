@@ -16,7 +16,12 @@ from app.models.maintenance import (
 from app.models.requests import ResourceAllocation, ResourceReturn
 from app.services.audit import record_audit_log
 from app.services.errors import ConflictError, NotFoundError, ValidationError
-from app.services.guards import lock_assets, require_active_user
+from app.services.guards import (
+    NON_OPERATIONAL_CONDITIONS,
+    RESTORABLE_CONDITIONS,
+    lock_assets,
+    require_active_user,
+)
 from app.services.inventory import InventoryService, lock_resources
 from app.services.notifications import emit_notification
 
@@ -147,6 +152,7 @@ class DamageReportService:
         resolution_notes: str,
         resolved_at: datetime | None = None,
         restore_asset_if_clear: bool = False,
+        restored_condition: str | None = None,
     ) -> DamageReport:
         """Resolve or write off a damage report without premature asset restoration (M6)."""
         if status not in TERMINAL_DAMAGE_STATUSES:
@@ -155,6 +161,10 @@ class DamageReportService:
             )
         if not resolution_notes or not resolution_notes.strip():
             raise ValidationError("resolution_notes must be non-empty.")
+        if restored_condition is not None and restored_condition not in RESTORABLE_CONDITIONS:
+            raise ValidationError(
+                f"restored_condition must be one of {sorted(RESTORABLE_CONDITIONS)}."
+            )
 
         require_active_user(session, resolved_by, "Resolver")
 
@@ -204,24 +214,37 @@ class DamageReportService:
                     MaintenanceRecord.status.in_(ACTIVE_MAINTENANCE_STATUSES),
                 )
             ).first()
-            if other_damage is None and active_maint is None and asset.status != "available":
-                resource = lock_resources(session, [asset.resource_id])[asset.resource_id]
-                asset.status = "available"
-                if resource.unavailable_qty >= Decimal(1):
-                    InventoryService.apply_movement(
-                        session,
-                        resource_id=resource.id,
-                        asset_id=asset.id,
-                        movement_type="maintenance_complete",
-                        quantity=Decimal(1),
-                        unavailable_delta=Decimal(-1),
-                        actor_id=resolved_by,
-                        reason=f"Asset cleared after resolving damage report {report.id}",
-                        reference_type="damage_report",
-                        reference_id=report.id,
-                        locked_resource=resource,
-                    )
-                restored = True
+            if (
+                other_damage is None
+                and active_maint is None
+                and asset.status not in ("available", "retired", "lost")
+            ):
+                if (
+                    asset.condition in NON_OPERATIONAL_CONDITIONS
+                    and restored_condition is None
+                ):
+                    # INV-003: do not restore a damaged/unusable asset without clearing condition.
+                    pass
+                else:
+                    resource = lock_resources(session, [asset.resource_id])[asset.resource_id]
+                    if restored_condition is not None:
+                        asset.condition = restored_condition
+                    asset.status = "available"
+                    if resource.unavailable_qty >= Decimal(1):
+                        InventoryService.apply_movement(
+                            session,
+                            resource_id=resource.id,
+                            asset_id=asset.id,
+                            movement_type="maintenance_complete",
+                            quantity=Decimal(1),
+                            unavailable_delta=Decimal(-1),
+                            actor_id=resolved_by,
+                            reason=f"Asset cleared after resolving damage report {report.id}",
+                            reference_type="damage_report",
+                            reference_id=report.id,
+                            locked_resource=resource,
+                        )
+                    restored = True
 
         record_audit_log(
             session,

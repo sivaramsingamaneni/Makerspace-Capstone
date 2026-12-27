@@ -174,6 +174,7 @@ class InventoryService:
         resource.reserved_qty = reserved_after
         resource.allocated_qty = allocated_after
         resource.unavailable_qty = unavailable_after
+        resource.inventory_revision = int(resource.inventory_revision or 0) + 1
 
         movement = InventoryMovement(
             resource_id=resource.id,

@@ -18,7 +18,11 @@ from app.services.errors import (
     NotFoundError,
     ValidationError,
 )
-from app.services.guards import require_active_user, require_open_project
+from app.services.guards import (
+    require_active_resource,
+    require_active_user,
+    require_open_project,
+)
 from app.services.inventory import InventoryService, available_quantity, lock_resources
 from app.services.notifications import emit_notification
 
@@ -78,6 +82,7 @@ class RequestService:
             raise ValidationError("Approved quantity cannot exceed requested quantity.")
 
         resource = lock_resources(session, [item.resource_id])[item.resource_id]
+        require_active_resource(resource)
         avail = available_quantity(resource)
         if avail < approve_qty:
             raise InsufficientStockError(

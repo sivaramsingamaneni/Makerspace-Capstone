@@ -160,7 +160,11 @@ def test_sync_admin_permissions_upgrades_25_to_26_is_idempotent_and_safe(
             )
 
         # 2. Seed pre-inventory-manage state: 25 permissions linked to admin, 1 perm to student
-        pre_manage_codes = [c for c in ALL_CANONICAL_PERMISSIONS if c != PERM_INVENTORY_MANAGE]
+        pre_manage_codes = [
+            c
+            for c in ALL_CANONICAL_PERMISSIONS
+            if c not in (PERM_INVENTORY_MANAGE, "inventory.browse")
+        ]
         assert len(pre_manage_codes) == 25
 
         with Session(pg_engine) as seed:
@@ -199,9 +203,15 @@ def test_sync_admin_permissions_upgrades_25_to_26_is_idempotent_and_safe(
             session.commit()
 
             assert r1.role_name == admin_role_name
-            assert r1.total_canonical_permissions == 26
-            assert set(r1.created_permission_codes) == {PERM_INVENTORY_MANAGE}
-            assert set(r1.added_role_permission_codes) == {PERM_INVENTORY_MANAGE}
+            assert r1.total_canonical_permissions == 27
+            assert set(r1.created_permission_codes) == {
+                PERM_INVENTORY_MANAGE,
+                "inventory.browse",
+            }
+            assert set(r1.added_role_permission_codes) == {
+                PERM_INVENTORY_MANAGE,
+                "inventory.browse",
+            }
 
             admin_codes = set(
                 session.execute(
@@ -232,7 +242,7 @@ def test_sync_admin_permissions_upgrades_25_to_26_is_idempotent_and_safe(
             session.commit()
             assert r2.created_permission_codes == ()
             assert r2.added_role_permission_codes == ()
-            assert r2.total_canonical_permissions == 26
+            assert r2.total_canonical_permissions == 27
 
             # Track any permissions created by sync for clean teardown
             all_perms = session.execute(select(Permission)).scalars().all()

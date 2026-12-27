@@ -47,7 +47,7 @@ def test_alembic_loads_script_directory_with_single_head() -> None:
     assert VERSIONS_DIR.exists()
     heads = script_dir.get_heads()
     assert len(heads) == 1
-    assert heads[0] == "c4d19f2e8a10"
+    assert heads[0] == "d5e2a8c1f409"
 
 
 def test_validate_v2_database_target_allows_v2_only() -> None:
