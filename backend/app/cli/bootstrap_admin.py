@@ -12,6 +12,7 @@ import argparse
 import getpass
 import sys
 
+from app.core.config import require_ordinary_target
 from app.core.database import get_session_factory
 from app.services.bootstrap import provision_initial_admin
 from app.services.errors import ConflictError, ValidationError
@@ -34,6 +35,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    try:
+        require_ordinary_target()
+    except RuntimeError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     if not args.email.strip() or not args.full_name.strip():
         print("Error: --email and --full-name must be non-empty.", file=sys.stderr)
         return 1

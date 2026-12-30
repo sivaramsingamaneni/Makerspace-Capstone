@@ -17,7 +17,12 @@ from app.services.errors import (
     NotFoundError,
     ValidationError,
 )
-from app.services.guards import require_active_user, require_open_project
+from app.services.guards import (
+    NON_OPERATIONAL_CONDITIONS,
+    require_active_resource,
+    require_active_user,
+    require_open_project,
+)
 from app.services.inventory import (
     InventoryService,
     available_quantity,
@@ -54,7 +59,10 @@ def _lock_and_claim_asset(
         raise ValidationError("Serialized asset allocations must have allocated_qty == 1.")
 
     asset = session.execute(
-        select(ResourceAsset).where(ResourceAsset.id == asset_id).with_for_update()
+        select(ResourceAsset)
+        .where(ResourceAsset.id == asset_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if asset is None:
         raise NotFoundError(f"Asset '{asset_id}' not found.")
@@ -73,6 +81,11 @@ def _lock_and_claim_asset(
     ).scalar_one_or_none()
     if active_alloc is not None:
         raise ConflictError(f"Asset '{asset.id}' already has an active allocation.")
+
+    if asset.condition in NON_OPERATIONAL_CONDITIONS:
+        raise ConflictError(
+            f"Asset '{asset.id}' in condition '{asset.condition}' is not eligible for allocation."
+        )
 
     asset.status = "allocated"
     return asset
@@ -131,7 +144,9 @@ class AllocationService:
                 f"quantity {remaining_reserved}."
             )
 
-        resource = lock_resources(session, [item.resource_id])[item.resource_id]
+        resource = lock_resources(
+            session, [item.resource_id], refresh=True, no_key_update=asset_id is not None
+        )[item.resource_id]
         if asset_id is not None:
             _lock_and_claim_asset(
                 session,
@@ -238,7 +253,10 @@ class AllocationService:
         scoped_key = format_idempotency_key("checkout_direct", idempotency_key)
         _check_allocation_idempotency(session, scoped_key)
 
-        resource = lock_resources(session, [resource_id])[resource_id]
+        resource = lock_resources(
+            session, [resource_id], refresh=True, no_key_update=asset_id is not None
+        )[resource_id]
+        require_active_resource(resource)
         if resource.usage_mode not in ("take_away", "both"):
             raise ValidationError("onsite_only resources cannot be allocated for take-away.")
         if available_quantity(resource) < allocated_qty:

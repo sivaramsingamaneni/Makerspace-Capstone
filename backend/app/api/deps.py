@@ -12,7 +12,24 @@ from app.core.database import get_db
 from app.core.security import hash_token
 from app.models.identity import User, UserSession
 from app.services.auth import AuthService
-from app.services.errors import AuthenticationError
+from app.services.errors import (
+    ERR_CSRF_INVALID,
+    ERR_ORIGIN_REJECTED,
+    ERR_PERMISSION_DENIED,
+    AuthenticationError,
+    CodedHTTPException,
+)
+
+
+def _is_inventory_path(request: Request) -> bool:
+    path = request.url.path
+    return path == "/api/v1/inventory" or path.startswith("/api/v1/inventory/")
+
+
+def _forbidden(request: Request, detail: str, code: str) -> HTTPException:
+    if _is_inventory_path(request):
+        return CodedHTTPException(status.HTTP_403_FORBIDDEN, detail=detail, code=code)
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
 
 def validate_origin_header(
@@ -26,10 +43,7 @@ def validate_origin_header(
         if not normalized or normalized == "null" or normalized not in (
             settings.effective_allowed_origins
         ):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Origin not allowed.",
-            )
+            raise _forbidden(request, "Origin not allowed.", ERR_ORIGIN_REJECTED)
 
 
 def get_current_session(
@@ -91,23 +105,18 @@ def require_csrf(
     validate_origin_header(request, settings)
     csrf_header = request.headers.get("x-csrf-token")
     if not csrf_header:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Missing CSRF token.",
-        )
+        raise _forbidden(request, "Missing CSRF token.", ERR_CSRF_INVALID)
     expected_hash = user_session.csrf_token_hash
     actual_hash = hash_token(csrf_header)
     if not hmac.compare_digest(actual_hash, expected_hash):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Invalid CSRF token.",
-        )
+        raise _forbidden(request, "Invalid CSRF token.", ERR_CSRF_INVALID)
 
 
 def require_permission(permission_code: str) -> Callable[..., User]:
     """Return a FastAPI dependency enforcing server-side RBAC ``permission_code``."""
 
     def _checker(
+        request: Request,
         user: User = Depends(get_current_user),  # noqa: B008
         db: Session = Depends(get_db),  # noqa: B008
     ) -> User:
@@ -115,10 +124,7 @@ def require_permission(permission_code: str) -> Callable[..., User]:
             db, user_id=user.id
         )
         if permission_code not in permissions:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Insufficient permissions.",
-            )
+            raise _forbidden(request, "Insufficient permissions.", ERR_PERMISSION_DENIED)
         return user
 
     return _checker

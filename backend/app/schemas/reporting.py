@@ -72,6 +72,7 @@ class InventorySummary(BaseModel):
     total_unavailable_qty: Decimal
     total_available_qty: Decimal
     low_stock_count: int
+    out_of_stock_count: int = 0
 
 
 class DashboardSummaryResponse(BaseModel):
@@ -89,7 +90,7 @@ class DashboardSummaryResponse(BaseModel):
 class LowStockItem(BaseModel):
     id: uuid.UUID
     name: str
-    sku: str | None = None
+    sku: str
     resource_type: str
     unit_of_measure: str
     on_hand_qty: Decimal

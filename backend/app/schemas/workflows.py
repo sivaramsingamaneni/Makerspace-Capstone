@@ -3,9 +3,11 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.catalog import MAX_BOOKING_DURATION_MINUTES
 
 
 # --- Requests ---
@@ -201,17 +203,55 @@ class InventoryResourceResponse(BaseModel):
     id: uuid.UUID
     category_id: uuid.UUID
     name: str
-    sku: str | None = None
+    sku: str
+    description: str | None = None
     resource_type: str
     usage_mode: str
     unit_of_measure: str
+    location: str | None = None
     on_hand_qty: Decimal
     reserved_qty: Decimal
     allocated_qty: Decimal
     unavailable_qty: Decimal
     available_qty: Decimal
-    low_stock_threshold: Decimal | None = None
+    low_stock_threshold: Decimal
+    inventory_revision: str = "0"
+    requires_approval: bool = True
     is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class CreateResourcePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: uuid.UUID
+    sku: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=150)
+    resource_type: Literal["asset", "reusable_tool", "consumable"]
+    usage_mode: Literal["take_away", "onsite_only", "both"] = "take_away"
+    unit_of_measure: str = Field(default="unit", min_length=1, max_length=30)
+    description: str | None = Field(default=None, max_length=2000)
+    location: str | None = Field(default=None, max_length=150)
+    low_stock_threshold: Decimal = Field(default=Decimal(0), ge=0)
+    requires_approval: bool = True
+
+
+class UpdateResourcePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: uuid.UUID | None = None
+    sku: str | None = Field(default=None, min_length=1, max_length=64)
+    name: str | None = Field(default=None, min_length=1, max_length=150)
+    description: str | None = Field(default=None, max_length=2000)
+    unit_of_measure: str | None = Field(default=None, min_length=1, max_length=30)
+    location: str | None = Field(default=None, max_length=150)
+    low_stock_threshold: Decimal = Field(
+        default=None,  # type: ignore[assignment]
+        ge=0,
+        json_schema_extra=lambda schema: schema.pop("default", None),
+    )
+    requires_approval: bool | None = None
 
 
 class InventoryResourceListResponse(BaseModel):
@@ -242,6 +282,10 @@ class InventoryMovementResponse(BaseModel):
     reason: str
     reference_type: str | None = None
     reference_id: uuid.UUID | None = None
+    resource_name: str | None = None
+    resource_sku: str | None = None
+    asset_tag: str | None = None
+    actor_name: str | None = None
     created_at: datetime
 
 
@@ -250,6 +294,53 @@ class InventoryMovementListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class StockReceiptPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    quantity: Decimal = Field(gt=0)
+    reason: str = Field(min_length=1, max_length=2000)
+    expected_revision: int | str | None = None
+    reference_type: str | None = Field(default=None, max_length=50)
+    reference_id: uuid.UUID | None = None
+    idempotency_key: str | None = Field(default=None, max_length=128)
+
+
+class StockAdjustmentPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    movement_type: Literal["consumable_adjustment", "admin_correction", "loss_write_off"]
+    quantity_delta: Decimal
+    reason: str = Field(min_length=1, max_length=2000)
+    expected_revision: int | str | None = None
+    reference_type: str | None = Field(default=None, max_length=50)
+    reference_id: uuid.UUID | None = None
+    idempotency_key: str | None = Field(default=None, max_length=128)
+
+
+class PhysicalCountPayload(BaseModel):
+    """Physical count verification requiring mandatory ``expected_revision`` (INV-002)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    counted_quantity: Decimal = Field(ge=0)
+    expected_revision: int | str
+    reason: str = Field(min_length=1, max_length=2000)
+    idempotency_key: str | None = Field(default=None, max_length=128)
+
+
+class PhysicalCountResponse(BaseModel):
+    resource: InventoryResourceResponse
+    movement: InventoryMovementResponse | None = None
+    no_change: bool = False
+    replayed: bool = False
+
+
+class StockOperationResponse(BaseModel):
+    resource: InventoryResourceResponse
+    movement: InventoryMovementResponse
+    replayed: bool = False
 
 
 class InventoryAssetResponse(BaseModel):
@@ -269,8 +360,16 @@ class InventoryAssetResponse(BaseModel):
     max_booking_duration_minutes: int | None = None
     location: str | None = None
     purchased_at: date | None = None
+    resource_name: str | None = None
+    resource_sku: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class InventoryAssetAdminDetailResponse(InventoryAssetResponse):
+    """Privileged administrative asset detail including internal ``notes`` (INV-014)."""
+
+    notes: str | None = None
 
 
 class InventoryAssetListResponse(BaseModel):
@@ -278,3 +377,168 @@ class InventoryAssetListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class CreateAssetPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    asset_tag: str = Field(min_length=1, max_length=64)
+    serial_number: str | None = Field(default=None, max_length=100)
+    condition: Literal["new", "good", "fair"] = "good"
+    is_bookable: bool = False
+    max_booking_duration_minutes: int | None = Field(
+        default=None, gt=0, le=MAX_BOOKING_DURATION_MINUTES
+    )
+    location: str | None = Field(default=None, max_length=150)
+    purchased_at: date | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+    reason: str = Field(
+        default="Initial serialized asset registration",
+        min_length=1,
+        max_length=2000,
+    )
+    idempotency_key: str | None = Field(default=None, max_length=128)
+
+
+class UpdateAssetPayload(BaseModel):
+    """Metadata-only updates; status/lifecycle/resource/snapshots are forbidden."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    asset_tag: str | None = Field(default=None, min_length=1, max_length=64)
+    serial_number: str | None = Field(default=None, max_length=100)
+    condition: Literal["new", "good", "fair", "damaged", "unusable"] | None = None
+    is_bookable: bool | None = None
+    max_booking_duration_minutes: int | None = Field(
+        default=None, gt=0, le=MAX_BOOKING_DURATION_MINUTES
+    )
+    location: str | None = Field(default=None, max_length=150)
+    purchased_at: date | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class RetireAssetPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=2000)
+    idempotency_key: str | None = Field(default=None, max_length=128)
+
+
+class AssetOperationResponse(BaseModel):
+    asset: InventoryAssetResponse
+    resource: InventoryResourceResponse
+    movement: InventoryMovementResponse
+    replayed: bool = False
+
+
+# --- Categories (Phase 4 Task 2) ---
+class CreateCategoryPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+    slug: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=2000)
+    parent_id: uuid.UUID | None = None
+
+
+class UpdateCategoryPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    slug: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=2000)
+
+
+class SetCategoryParentPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    parent_id: uuid.UUID | None = None
+
+
+class ReactivatePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class CategoryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    slug: str
+    description: str | None = None
+    parent_id: uuid.UUID | None = None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class CategoryListResponse(BaseModel):
+    items: list[CategoryResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+# --- Student-Safe Catalog (Phase 4.1 / INV-001) ---
+class CatalogCategoryResponse(BaseModel):
+    """Explicit allowlist for browsing active categories (no admin metadata)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    slug: str
+    description: str | None = None
+    parent_id: uuid.UUID | None = None
+
+
+class CatalogCategoryListResponse(BaseModel):
+    items: list[CatalogCategoryResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+class CatalogResourceResponse(BaseModel):
+    """Explicit allowlist for browsing active resources.
+
+    Omits ``sku``, ``location`` (pending disclosure policy), stock breakdowns,
+    ``low_stock_threshold``, ``is_active``, and audit/admin timestamps.
+    """
+
+    id: uuid.UUID
+    category_id: uuid.UUID
+    name: str
+    description: str | None = None
+    resource_type: str
+    usage_mode: str
+    unit_of_measure: str
+    requires_approval: bool
+    in_stock: bool
+    available_qty: Decimal
+
+
+class CatalogResourceListResponse(BaseModel):
+    items: list[CatalogResourceResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+class OperationOutcomeResponse(BaseModel):
+    """Candidate W11 read-only operation outcome recovery response (Option A)."""
+
+    operation: Literal[
+        "stock_receipt",
+        "stock_adjustment",
+        "physical_count",
+        "asset_register",
+        "asset_retire",
+    ]
+    outcome: Literal["committed", "unknown", "legacy_reconciliation_required"]
+    target_type: Literal["resource", "resource_asset"] | None = None
+    target_id: uuid.UUID | None = None
+    original_status: int | None = None
+    original_response: dict[str, Any] | None = None

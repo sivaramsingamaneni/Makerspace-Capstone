@@ -1,0 +1,2159 @@
+{
+  "manifest_version": "inventory-fixtures-v1",
+  "phase": "4.8.3M.3C.1",
+  "environment": {
+    "target": "integration",
+    "api_base_url": "http://127.0.0.1:8000/api/v1",
+    "allowed_origin": "http://127.0.0.1:3000",
+    "session_cookie_name": "ms_integration_session",
+    "dataset_identity": "makerspace-v2-local-integration",
+    "database_name": "makerspace_v2_integration",
+    "database_port": 5434,
+    "alembic_revision": "d5e2a8c1f409",
+    "recovery_environment_env_var": "NEXT_PUBLIC_RECOVERY_ENVIRONMENT_ID",
+    "frontend_baseline_commit": "b632a7ad060059dff1f48b0c7f5ac3368e7bf15e",
+    "mutating_actor_email": "int-admin@example.edu",
+    "mutating_actor_alias": "int-admin",
+    "required_permissions_for_mutations": [
+      "inventory.read",
+      "inventory.manage"
+    ],
+    "credentials_included": false
+  },
+  "source_baseline": {
+    "branch": "feature/phase-4-inventory-backend",
+    "head": "093de0c1818da8c9198bce31e5f6e19b111a8f35",
+    "origin_source_verification_sha256": "17669b9b848dc07d69e742bb1a87dc1d85ea2393e35b9f3dc66c4ded3ae3a900",
+    "origin_frontend_handoff_sha256": "c1a4b53af3e402a3999706ffafd36ec6eba4dda5e1d3124aca7d991ca611a736"
+  },
+  "categories": [
+    {
+      "alias": "cat_consumables",
+      "name": "Lab Consumables",
+      "slug": "int-consumables",
+      "description": "Quantity-tracked lab consumables for frontend integration testing.",
+      "parent_alias": null,
+      "final_is_active": true
+    },
+    {
+      "alias": "cat_filament",
+      "name": "3D Printing Filaments & Resins",
+      "slug": "int-3d-filament",
+      "description": "Child category covering additive manufacturing materials.",
+      "parent_alias": "cat_consumables",
+      "final_is_active": true
+    },
+    {
+      "alias": "cat_tools",
+      "name": "Hand Tools",
+      "slug": "int-hand-tools",
+      "description": "Reusable bench tools (pooled zero-balance and serialized units).",
+      "parent_alias": null,
+      "final_is_active": true
+    },
+    {
+      "alias": "cat_machines",
+      "name": "Benchtop Machines",
+      "slug": "int-machines",
+      "description": "Individually serialized onsite equipment assets.",
+      "parent_alias": null,
+      "final_is_active": true
+    },
+    {
+      "alias": "cat_archived",
+      "name": "Archived Empty Category",
+      "slug": "int-archived-empty",
+      "description": "Standalone empty category deactivated to expose inactive filter states.",
+      "parent_alias": null,
+      "final_is_active": false
+    }
+  ],
+  "resources": [
+    {
+      "alias": "res_pla_healthy",
+      "category_alias": "cat_filament",
+      "sku": "INT-CON-PLA-001",
+      "name": "PLA Filament 1.75mm Matte Black",
+      "resource_type": "consumable",
+      "usage_mode": "take_away",
+      "unit_of_measure": "kg",
+      "description": "Synthetic consumable exercising 3-dp precision, receipts, adjustments, changed count, and zero-diff count.",
+      "location": "Bay A - Shelf 1",
+      "low_stock_threshold": "3.000",
+      "requires_approval": true,
+      "final_is_active": true
+    },
+    {
+      "alias": "res_solder_low",
+      "category_alias": "cat_consumables",
+      "sku": "INT-CON-SLD-002",
+      "name": "Lead-Free Rosin Solder Wire",
+      "resource_type": "consumable",
+      "usage_mode": "take_away",
+      "unit_of_measure": "spool",
+      "description": "Synthetic consumable held below threshold to populate low_stock filter.",
+      "location": "Bay A - Shelf 2",
+      "low_stock_threshold": "5.000",
+      "requires_approval": true,
+      "final_is_active": true
+    },
+    {
+      "alias": "res_gloves_oos",
+      "category_alias": "cat_consumables",
+      "sku": "INT-CON-GLV-003",
+      "name": "Nitrile Safety Gloves (Medium)",
+      "resource_type": "consumable",
+      "usage_mode": "take_away",
+      "unit_of_measure": "box",
+      "description": "Synthetic consumable depleted via loss_write_off to populate out_of_stock filter.",
+      "location": "Bay A - Shelf 3",
+      "low_stock_threshold": "2.000",
+      "requires_approval": true,
+      "final_is_active": true
+    },
+    {
+      "alias": "res_tape_zero_thr",
+      "category_alias": "cat_consumables",
+      "sku": "INT-CON-TAPE-004",
+      "name": "Kapton Heat-Resistant Tape",
+      "resource_type": "consumable",
+      "usage_mode": "take_away",
+      "unit_of_measure": "roll",
+      "description": "Synthetic consumable with zero threshold and requires_approval=false (in_stock when available > 0).",
+      "location": "Bay A - Shelf 2",
+      "low_stock_threshold": "0.000",
+      "requires_approval": false,
+      "final_is_active": true
+    },
+    {
+      "alias": "res_resin_inactive",
+      "category_alias": "cat_filament",
+      "sku": "INT-CON-RSN-005",
+      "name": "Legacy Standard UV Resin (Discontinued)",
+      "resource_type": "consumable",
+      "usage_mode": "take_away",
+      "unit_of_measure": "L",
+      "description": "Deactivated consumable with positive stock reconciled via admin_correction and loss_write_off.",
+      "location": "Bay A - Cabinet R",
+      "low_stock_threshold": "2.000",
+      "requires_approval": true,
+      "final_is_active": false
+    },
+    {
+      "alias": "res_tool_pooled_zero",
+      "category_alias": "cat_tools",
+      "sku": "INT-TOOL-HEX-001",
+      "name": "Metric Hex Key Set (Pooled \u2014 Zero Stock)",
+      "resource_type": "reusable_tool",
+      "usage_mode": "take_away",
+      "unit_of_measure": "set",
+      "description": "Pooled reusable_tool left at zero stock; positive pooled stock is unsupported via Inventory APIs.",
+      "location": "Bench B - Drawer 1",
+      "low_stock_threshold": "1.000",
+      "requires_approval": false,
+      "final_is_active": true
+    },
+    {
+      "alias": "res_tool_serialized",
+      "category_alias": "cat_tools",
+      "sku": "INT-TOOL-CAL-002",
+      "name": "Digital Vernier Caliper 150mm",
+      "resource_type": "reusable_tool",
+      "usage_mode": "both",
+      "unit_of_measure": "unit",
+      "description": "Reusable tool tracked as individual serialized units (1 bookable, 1 non-bookable).",
+      "location": "Bench B - Drawer 2",
+      "low_stock_threshold": "1.000",
+      "requires_approval": true,
+      "final_is_active": true
+    },
+    {
+      "alias": "res_cnc_machine",
+      "category_alias": "cat_machines",
+      "sku": "INT-EQP-CNC-001",
+      "name": "Desktop CNC Mill 3018",
+      "resource_type": "asset",
+      "usage_mode": "onsite_only",
+      "unit_of_measure": "unit",
+      "description": "Onsite serialized equipment with two bookable available units and internal notes.",
+      "location": "Floor C - CNC Zone",
+      "low_stock_threshold": "1.000",
+      "requires_approval": true,
+      "final_is_active": true
+    },
+    {
+      "alias": "res_laser_machine",
+      "category_alias": "cat_machines",
+      "sku": "INT-EQP-LSR-002",
+      "name": "CO2 Laser Cutter 60W",
+      "resource_type": "asset",
+      "usage_mode": "onsite_only",
+      "unit_of_measure": "unit",
+      "description": "Onsite serialized equipment with one available bookable unit and one retired unit (low_stock).",
+      "location": "Floor C - Laser Zone",
+      "low_stock_threshold": "1.000",
+      "requires_approval": true,
+      "final_is_active": true
+    }
+  ],
+  "assets": [
+    {
+      "alias": "asset_cal_1",
+      "resource_alias": "res_tool_serialized",
+      "asset_tag": "INT-CAL-001",
+      "serial_number": "SN-INT-CAL-001",
+      "condition": "good",
+      "is_bookable": true,
+      "max_booking_duration_minutes": 120,
+      "location": "Bench B - Drawer 2",
+      "purchased_at": "2026-01-15",
+      "notes": null,
+      "final_status": "available"
+    },
+    {
+      "alias": "asset_cal_2",
+      "resource_alias": "res_tool_serialized",
+      "asset_tag": "INT-CAL-002",
+      "serial_number": "SN-INT-CAL-002",
+      "condition": "fair",
+      "is_bookable": false,
+      "max_booking_duration_minutes": null,
+      "location": "Bench B - Drawer 2",
+      "purchased_at": "2025-11-03",
+      "notes": null,
+      "final_status": "available"
+    },
+    {
+      "alias": "asset_cnc_1",
+      "resource_alias": "res_cnc_machine",
+      "asset_tag": "INT-CNC-001",
+      "serial_number": "SN-INT-CNC-001",
+      "condition": "new",
+      "is_bookable": true,
+      "max_booking_duration_minutes": 180,
+      "location": "Floor C - CNC Zone A",
+      "purchased_at": "2026-02-20",
+      "notes": "Synthetic internal note: spindle alignment checked at commissioning.",
+      "final_status": "available"
+    },
+    {
+      "alias": "asset_cnc_2",
+      "resource_alias": "res_cnc_machine",
+      "asset_tag": "INT-CNC-002",
+      "serial_number": "SN-INT-CNC-002",
+      "condition": "good",
+      "is_bookable": true,
+      "max_booking_duration_minutes": 120,
+      "location": "Floor C - CNC Zone B",
+      "purchased_at": "2026-01-28",
+      "notes": "Synthetic internal note: collet wrench kept inside enclosure drawer.",
+      "final_status": "available"
+    },
+    {
+      "alias": "asset_lsr_1",
+      "resource_alias": "res_laser_machine",
+      "asset_tag": "INT-LSR-001",
+      "serial_number": "SN-INT-LSR-001",
+      "condition": "good",
+      "is_bookable": true,
+      "max_booking_duration_minutes": 60,
+      "location": "Floor C - Laser Bay 1",
+      "purchased_at": "2026-02-10",
+      "notes": "Synthetic internal note: synthetic optic check fixture note (non-sensitive).",
+      "final_status": "available"
+    },
+    {
+      "alias": "asset_lsr_2",
+      "resource_alias": "res_laser_machine",
+      "asset_tag": "INT-LSR-002",
+      "serial_number": "SN-INT-LSR-002",
+      "condition": "fair",
+      "is_bookable": false,
+      "max_booking_duration_minutes": null,
+      "location": "Floor C - Laser Bay 2",
+      "purchased_at": "2024-06-18",
+      "notes": "Synthetic internal note: retired baseline unit kept for history detail checks.",
+      "final_status": "retired"
+    }
+  ],
+  "ordered_mutations": [
+    {
+      "seq": 1,
+      "op_id": "op_create_cat_consumables",
+      "phase": "categories_create",
+      "method": "POST",
+      "path": "/api/v1/inventory/categories",
+      "actor": "int-admin",
+      "depends_on": [],
+      "target_alias": "cat_consumables",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": {
+        "name": "Lab Consumables",
+        "slug": "int-consumables",
+        "description": "Quantity-tracked lab consumables for frontend integration testing."
+      },
+      "expected_status": 201,
+      "audit_action": "category.created",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_by_unique_slug",
+        "lookup": "GET /api/v1/inventory/categories?q=int-consumables",
+        "match_field": "slug",
+        "match_value": "int-consumables"
+      }
+    },
+    {
+      "seq": 2,
+      "op_id": "op_create_cat_filament",
+      "phase": "categories_create",
+      "method": "POST",
+      "path": "/api/v1/inventory/categories",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_cat_consumables"
+      ],
+      "target_alias": "cat_filament",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": {
+        "name": "3D Printing Filaments & Resins",
+        "slug": "int-3d-filament",
+        "description": "Child category covering additive manufacturing materials.",
+        "parent_id": "${cat_consumables.id}"
+      },
+      "expected_status": 201,
+      "audit_action": "category.created",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_by_unique_slug",
+        "lookup": "GET /api/v1/inventory/categories?q=int-3d-filament",
+        "match_field": "slug",
+        "match_value": "int-3d-filament"
+      }
+    },
+    {
+      "seq": 3,
+      "op_id": "op_create_cat_tools",
+      "phase": "categories_create",
+      "method": "POST",
+      "path": "/api/v1/inventory/categories",
+      "actor": "int-admin",
+      "depends_on": [],
+      "target_alias": "cat_tools",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": {
+        "name": "Hand Tools",
+        "slug": "int-hand-tools",
+        "description": "Reusable bench tools (pooled zero-balance and serialized units)."
+      },
+      "expected_status": 201,
+      "audit_action": "category.created",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_by_unique_slug",
+        "lookup": "GET /api/v1/inventory/categories?q=int-hand-tools",
+        "match_field": "slug",
+        "match_value": "int-hand-tools"
+      }
+    },
+    {
+      "seq": 4,
+      "op_id": "op_create_cat_machines",
+      "phase": "categories_create",
+      "method": "POST",
+      "path": "/api/v1/inventory/categories",
+      "actor": "int-admin",
+      "depends_on": [],
+      "target_alias": "cat_machines",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": {
+        "name": "Benchtop Machines",
+        "slug": "int-machines",
+        "description": "Individually serialized onsite equipment assets."
+      },
+      "expected_status": 201,
+      "audit_action": "category.created",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_by_unique_slug",
+        "lookup": "GET /api/v1/inventory/categories?q=int-machines",
+        "match_field": "slug",
+        "match_value": "int-machines"
+      }
+    },
+    {
+      "seq": 5,
+      "op_id": "op_create_cat_archived",
+      "phase": "categories_create",
+      "method": "POST",
+      "path": "/api/v1/inventory/categories",
+      "actor": "int-admin",
+      "depends_on": [],
+      "target_alias": "cat_archived",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": {
+        "name": "Archived Empty Category",
+        "slug": "int-archived-empty",
+        "description": "Standalone empty category deactivated to expose inactive filter states."
+      },
+      "expected_status": 201,
+      "audit_action": "category.created",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_by_unique_slug",
+        "lookup": "GET /api/v1/inventory/categories?q=int-archived-empty",
+        "match_field": "slug",
+        "match_value": "int-archived-empty"
+      }
+    },
+    {
+      "seq": 6,
+      "op_id": "op_deactivate_cat_archived",
+      "phase": "categories_lifecycle",
+      "method": "POST",
+      "path": "/api/v1/inventory/categories/${cat_archived.id}/deactivate",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_cat_archived"
+      ],
+      "target_alias": "cat_archived",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": null,
+      "expected_status": 200,
+      "audit_action": "category.deactivated",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_category_is_active",
+        "lookup": "GET /api/v1/inventory/categories/${cat_archived.id}",
+        "match_field": "is_active",
+        "match_value": false
+      }
+    },
+    {
+      "seq": 7,
+      "op_id": "op_create_res_pla_healthy",
+      "phase": "resources_create",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_cat_filament"
+      ],
+      "target_alias": "res_pla_healthy",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": {
+        "category_id": "${cat_filament.id}",
+        "sku": "INT-CON-PLA-001",
+        "name": "PLA Filament 1.75mm Matte Black",
+        "resource_type": "consumable",
+        "usage_mode": "take_away",
+        "unit_of_measure": "kg",
+        "description": "Synthetic consumable exercising 3-dp precision, receipts, adjustments, changed count, and zero-diff count.",
+        "location": "Bay A - Shelf 1",
+        "low_stock_threshold": "3.000",
+        "requires_approval": true
+      },
+      "expected_status": 201,
+      "audit_action": "resource.created",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_by_unique_sku",
+        "lookup": "GET /api/v1/inventory/resources?q=INT-CON-PLA-001",
+        "match_field": "sku",
+        "match_value": "INT-CON-PLA-001"
+      }
+    },
+    {
+      "seq": 8,
+      "op_id": "op_create_res_solder_low",
+      "phase": "resources_create",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_cat_consumables"
+      ],
+      "target_alias": "res_solder_low",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": {
+        "category_id": "${cat_consumables.id}",
+        "sku": "INT-CON-SLD-002",
+        "name": "Lead-Free Rosin Solder Wire",
+        "resource_type": "consumable",
+        "usage_mode": "take_away",
+        "unit_of_measure": "spool",
+        "description": "Synthetic consumable held below threshold to populate low_stock filter.",
+        "location": "Bay A - Shelf 2",
+        "low_stock_threshold": "5.000",
+        "requires_approval": true
+      },
+      "expected_status": 201,
+      "audit_action": "resource.created",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_by_unique_sku",
+        "lookup": "GET /api/v1/inventory/resources?q=INT-CON-SLD-002",
+        "match_field": "sku",
+        "match_value": "INT-CON-SLD-002"
+      }
+    },
+    {
+      "seq": 9,
+      "op_id": "op_create_res_gloves_oos",
+      "phase": "resources_create",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_cat_consumables"
+      ],
+      "target_alias": "res_gloves_oos",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": {
+        "category_id": "${cat_consumables.id}",
+        "sku": "INT-CON-GLV-003",
+        "name": "Nitrile Safety Gloves (Medium)",
+        "resource_type": "consumable",
+        "usage_mode": "take_away",
+        "unit_of_measure": "box",
+        "description": "Synthetic consumable depleted via loss_write_off to populate out_of_stock filter.",
+        "location": "Bay A - Shelf 3",
+        "low_stock_threshold": "2.000",
+        "requires_approval": true
+      },
+      "expected_status": 201,
+      "audit_action": "resource.created",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_by_unique_sku",
+        "lookup": "GET /api/v1/inventory/resources?q=INT-CON-GLV-003",
+        "match_field": "sku",
+        "match_value": "INT-CON-GLV-003"
+      }
+    },
+    {
+      "seq": 10,
+      "op_id": "op_create_res_tape_zero_thr",
+      "phase": "resources_create",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_cat_consumables"
+      ],
+      "target_alias": "res_tape_zero_thr",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": {
+        "category_id": "${cat_consumables.id}",
+        "sku": "INT-CON-TAPE-004",
+        "name": "Kapton Heat-Resistant Tape",
+        "resource_type": "consumable",
+        "usage_mode": "take_away",
+        "unit_of_measure": "roll",
+        "description": "Synthetic consumable with zero threshold and requires_approval=false (in_stock when available > 0).",
+        "location": "Bay A - Shelf 2",
+        "low_stock_threshold": "0.000",
+        "requires_approval": false
+      },
+      "expected_status": 201,
+      "audit_action": "resource.created",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_by_unique_sku",
+        "lookup": "GET /api/v1/inventory/resources?q=INT-CON-TAPE-004",
+        "match_field": "sku",
+        "match_value": "INT-CON-TAPE-004"
+      }
+    },
+    {
+      "seq": 11,
+      "op_id": "op_create_res_resin_inactive",
+      "phase": "resources_create",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_cat_filament"
+      ],
+      "target_alias": "res_resin_inactive",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": {
+        "category_id": "${cat_filament.id}",
+        "sku": "INT-CON-RSN-005",
+        "name": "Legacy Standard UV Resin (Discontinued)",
+        "resource_type": "consumable",
+        "usage_mode": "take_away",
+        "unit_of_measure": "L",
+        "description": "Deactivated consumable with positive stock reconciled via admin_correction and loss_write_off.",
+        "location": "Bay A - Cabinet R",
+        "low_stock_threshold": "2.000",
+        "requires_approval": true
+      },
+      "expected_status": 201,
+      "audit_action": "resource.created",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_by_unique_sku",
+        "lookup": "GET /api/v1/inventory/resources?q=INT-CON-RSN-005",
+        "match_field": "sku",
+        "match_value": "INT-CON-RSN-005"
+      }
+    },
+    {
+      "seq": 12,
+      "op_id": "op_create_res_tool_pooled_zero",
+      "phase": "resources_create",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_cat_tools"
+      ],
+      "target_alias": "res_tool_pooled_zero",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": {
+        "category_id": "${cat_tools.id}",
+        "sku": "INT-TOOL-HEX-001",
+        "name": "Metric Hex Key Set (Pooled \u2014 Zero Stock)",
+        "resource_type": "reusable_tool",
+        "usage_mode": "take_away",
+        "unit_of_measure": "set",
+        "description": "Pooled reusable_tool left at zero stock; positive pooled stock is unsupported via Inventory APIs.",
+        "location": "Bench B - Drawer 1",
+        "low_stock_threshold": "1.000",
+        "requires_approval": false
+      },
+      "expected_status": 201,
+      "audit_action": "resource.created",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_by_unique_sku",
+        "lookup": "GET /api/v1/inventory/resources?q=INT-TOOL-HEX-001",
+        "match_field": "sku",
+        "match_value": "INT-TOOL-HEX-001"
+      }
+    },
+    {
+      "seq": 13,
+      "op_id": "op_create_res_tool_serialized",
+      "phase": "resources_create",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_cat_tools"
+      ],
+      "target_alias": "res_tool_serialized",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": {
+        "category_id": "${cat_tools.id}",
+        "sku": "INT-TOOL-CAL-002",
+        "name": "Digital Vernier Caliper 150mm",
+        "resource_type": "reusable_tool",
+        "usage_mode": "both",
+        "unit_of_measure": "unit",
+        "description": "Reusable tool tracked as individual serialized units (1 bookable, 1 non-bookable).",
+        "location": "Bench B - Drawer 2",
+        "low_stock_threshold": "1.000",
+        "requires_approval": true
+      },
+      "expected_status": 201,
+      "audit_action": "resource.created",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_by_unique_sku",
+        "lookup": "GET /api/v1/inventory/resources?q=INT-TOOL-CAL-002",
+        "match_field": "sku",
+        "match_value": "INT-TOOL-CAL-002"
+      }
+    },
+    {
+      "seq": 14,
+      "op_id": "op_create_res_cnc_machine",
+      "phase": "resources_create",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_cat_machines"
+      ],
+      "target_alias": "res_cnc_machine",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": {
+        "category_id": "${cat_machines.id}",
+        "sku": "INT-EQP-CNC-001",
+        "name": "Desktop CNC Mill 3018",
+        "resource_type": "asset",
+        "usage_mode": "onsite_only",
+        "unit_of_measure": "unit",
+        "description": "Onsite serialized equipment with two bookable available units and internal notes.",
+        "location": "Floor C - CNC Zone",
+        "low_stock_threshold": "1.000",
+        "requires_approval": true
+      },
+      "expected_status": 201,
+      "audit_action": "resource.created",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_by_unique_sku",
+        "lookup": "GET /api/v1/inventory/resources?q=INT-EQP-CNC-001",
+        "match_field": "sku",
+        "match_value": "INT-EQP-CNC-001"
+      }
+    },
+    {
+      "seq": 15,
+      "op_id": "op_create_res_laser_machine",
+      "phase": "resources_create",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_cat_machines"
+      ],
+      "target_alias": "res_laser_machine",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": {
+        "category_id": "${cat_machines.id}",
+        "sku": "INT-EQP-LSR-002",
+        "name": "CO2 Laser Cutter 60W",
+        "resource_type": "asset",
+        "usage_mode": "onsite_only",
+        "unit_of_measure": "unit",
+        "description": "Onsite serialized equipment with one available bookable unit and one retired unit (low_stock).",
+        "location": "Floor C - Laser Zone",
+        "low_stock_threshold": "1.000",
+        "requires_approval": true
+      },
+      "expected_status": 201,
+      "audit_action": "resource.created",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_by_unique_sku",
+        "lookup": "GET /api/v1/inventory/resources?q=INT-EQP-LSR-002",
+        "match_field": "sku",
+        "match_value": "INT-EQP-LSR-002"
+      }
+    },
+    {
+      "seq": 16,
+      "op_id": "op_rcp_pla_01",
+      "phase": "consumable_receipts",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_pla_healthy.id}/receipts",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_res_pla_healthy"
+      ],
+      "target_alias": "res_pla_healthy",
+      "w10_operation": "stock_receipt",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-rcp-pla-01",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "quantity": "12.500",
+        "reason": "Initial synthetic PLA filament receipt (PO reference)",
+        "expected_revision": "0",
+        "reference_type": "purchase_order",
+        "reference_id": "00000000-0000-4000-8000-00000000c101"
+      },
+      "expected_status": 201,
+      "audit_action": "inventory.stock_receipt_recorded",
+      "movement_type": "stock_receipt",
+      "expected_on_hand_delta": "12.500",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 64
+    },
+    {
+      "seq": 17,
+      "op_id": "op_rcp_solder_01",
+      "phase": "consumable_receipts",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_solder_low.id}/receipts",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_res_solder_low"
+      ],
+      "target_alias": "res_solder_low",
+      "w10_operation": "stock_receipt",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-rcp-sld-01",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "quantity": "3.500",
+        "reason": "Initial synthetic solder wire receipt (low stock fixture)",
+        "expected_revision": "0"
+      },
+      "expected_status": 201,
+      "audit_action": "inventory.stock_receipt_recorded",
+      "movement_type": "stock_receipt",
+      "expected_on_hand_delta": "3.500",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 64
+    },
+    {
+      "seq": 18,
+      "op_id": "op_rcp_gloves_01",
+      "phase": "consumable_receipts",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_gloves_oos.id}/receipts",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_res_gloves_oos"
+      ],
+      "target_alias": "res_gloves_oos",
+      "w10_operation": "stock_receipt",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-rcp-glv-01",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "quantity": "1.000",
+        "reason": "Initial synthetic gloves receipt prior to write-off",
+        "expected_revision": "0"
+      },
+      "expected_status": 201,
+      "audit_action": "inventory.stock_receipt_recorded",
+      "movement_type": "stock_receipt",
+      "expected_on_hand_delta": "1.000",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 64
+    },
+    {
+      "seq": 19,
+      "op_id": "op_rcp_tape_01",
+      "phase": "consumable_receipts",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_tape_zero_thr.id}/receipts",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_res_tape_zero_thr"
+      ],
+      "target_alias": "res_tape_zero_thr",
+      "w10_operation": "stock_receipt",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-rcp-tap-01",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "quantity": "2.375",
+        "reason": "Initial synthetic Kapton tape receipt (zero threshold fixture)",
+        "expected_revision": "0"
+      },
+      "expected_status": 201,
+      "audit_action": "inventory.stock_receipt_recorded",
+      "movement_type": "stock_receipt",
+      "expected_on_hand_delta": "2.375",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 64
+    },
+    {
+      "seq": 20,
+      "op_id": "op_rcp_resin_01",
+      "phase": "consumable_receipts",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_resin_inactive.id}/receipts",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_res_resin_inactive"
+      ],
+      "target_alias": "res_resin_inactive",
+      "w10_operation": "stock_receipt",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-rcp-rsn-01",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "quantity": "4.000",
+        "reason": "Initial synthetic UV resin receipt prior to deactivation",
+        "expected_revision": "0"
+      },
+      "expected_status": 201,
+      "audit_action": "inventory.stock_receipt_recorded",
+      "movement_type": "stock_receipt",
+      "expected_on_hand_delta": "4.000",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 64
+    },
+    {
+      "seq": 21,
+      "op_id": "op_deactivate_res_resin_inactive",
+      "phase": "resources_lifecycle",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_resin_inactive.id}/deactivate",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_rcp_resin_01"
+      ],
+      "target_alias": "res_resin_inactive",
+      "w10_operation": null,
+      "idempotency_key": null,
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token"
+      ],
+      "body": null,
+      "expected_status": 200,
+      "audit_action": "resource.deactivated",
+      "movement_type": null,
+      "reconciliation": {
+        "strategy": "read_resource_is_active",
+        "lookup": "GET /api/v1/inventory/resources/${res_resin_inactive.id}",
+        "match_field": "is_active",
+        "match_value": false
+      }
+    },
+    {
+      "seq": 22,
+      "op_id": "op_adj_pla_01",
+      "phase": "consumable_adjustments",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_pla_healthy.id}/adjustments",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_rcp_pla_01"
+      ],
+      "target_alias": "res_pla_healthy",
+      "w10_operation": "stock_adjustment",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-adj-pla-01",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "movement_type": "consumable_adjustment",
+        "quantity_delta": "-1.250",
+        "reason": "Synthetic calibration spool usage adjustment",
+        "expected_revision": "1"
+      },
+      "expected_status": 201,
+      "audit_action": "inventory.stock_adjusted",
+      "movement_type": "consumable_adjustment",
+      "expected_on_hand_delta": "-1.250",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 72
+    },
+    {
+      "seq": 23,
+      "op_id": "op_adj_gloves_w01",
+      "phase": "consumable_adjustments",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_gloves_oos.id}/adjustments",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_rcp_gloves_01"
+      ],
+      "target_alias": "res_gloves_oos",
+      "w10_operation": "stock_adjustment",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-lwo-glv-01",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "movement_type": "loss_write_off",
+        "quantity_delta": "-1.000",
+        "reason": "Synthetic damaged glove box write-off depleting resource to zero",
+        "expected_revision": "1"
+      },
+      "expected_status": 201,
+      "audit_action": "inventory.stock_adjusted",
+      "movement_type": "loss_write_off",
+      "expected_on_hand_delta": "-1.000",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 65
+    },
+    {
+      "seq": 24,
+      "op_id": "op_adj_resin_adm01",
+      "phase": "consumable_adjustments",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_resin_inactive.id}/adjustments",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_deactivate_res_resin_inactive"
+      ],
+      "target_alias": "res_resin_inactive",
+      "w10_operation": "stock_adjustment",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-adm-rsn-01",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "movement_type": "admin_correction",
+        "quantity_delta": "-0.500",
+        "reason": "Authorized admin correction on inactive discontinued resin",
+        "expected_revision": "1"
+      },
+      "expected_status": 201,
+      "audit_action": "inventory.stock_adjusted",
+      "movement_type": "admin_correction",
+      "expected_on_hand_delta": "-0.500",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 67
+    },
+    {
+      "seq": 25,
+      "op_id": "op_adj_resin_lwo01",
+      "phase": "consumable_adjustments",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_resin_inactive.id}/adjustments",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_adj_resin_adm01"
+      ],
+      "target_alias": "res_resin_inactive",
+      "w10_operation": "stock_adjustment",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-lwo-rsn-01",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "movement_type": "loss_write_off",
+        "quantity_delta": "-0.500",
+        "reason": "Authorized expired-stock write-off on inactive discontinued resin",
+        "expected_revision": "2"
+      },
+      "expected_status": 201,
+      "audit_action": "inventory.stock_adjusted",
+      "movement_type": "loss_write_off",
+      "expected_on_hand_delta": "-0.500",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 65
+    },
+    {
+      "seq": 26,
+      "op_id": "op_pc_pla_chg01",
+      "phase": "physical_counts",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_pla_healthy.id}/physical-counts",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_adj_pla_01"
+      ],
+      "target_alias": "res_pla_healthy",
+      "w10_operation": "physical_count",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-pc-pla-01",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "counted_quantity": "10.125",
+        "expected_revision": "2",
+        "reason": "Synthetic shelf count variance (-1.125 kg)"
+      },
+      "expected_status": 201,
+      "expected_no_change": false,
+      "audit_action": "inventory.physical_count_adjusted",
+      "movement_type": "consumable_adjustment",
+      "expected_on_hand_delta": "-1.125",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 86
+    },
+    {
+      "seq": 27,
+      "op_id": "op_pc_pla_zero01",
+      "phase": "physical_counts",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_pla_healthy.id}/physical-counts",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_pc_pla_chg01"
+      ],
+      "target_alias": "res_pla_healthy",
+      "w10_operation": "physical_count",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-pc-pla-02",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "counted_quantity": "10.125",
+        "expected_revision": "3",
+        "reason": "Synthetic verification recount matching on-hand balance (no change)"
+      },
+      "expected_status": 200,
+      "expected_no_change": true,
+      "audit_action": "inventory.physical_count_verified",
+      "movement_type": null,
+      "expected_on_hand_delta": "0.000",
+      "expected_revision_delta": 0,
+      "ledger_key_length": null
+    },
+    {
+      "seq": 28,
+      "op_id": "op_register_asset_cal_1",
+      "phase": "asset_registrations",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_tool_serialized.id}/assets",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_res_tool_serialized"
+      ],
+      "target_alias": "res_tool_serialized",
+      "created_asset_alias": "asset_cal_1",
+      "w10_operation": "asset_register",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-areg-01",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "asset_tag": "INT-CAL-001",
+        "serial_number": "SN-INT-CAL-001",
+        "condition": "good",
+        "is_bookable": true,
+        "max_booking_duration_minutes": 120,
+        "location": "Bench B - Drawer 2",
+        "purchased_at": "2026-01-15",
+        "notes": null,
+        "reason": "Initial synthetic registration for INT-CAL-001"
+      },
+      "expected_status": 201,
+      "audit_action": "asset.registered",
+      "movement_type": "stock_receipt",
+      "expected_on_hand_delta": "1.000",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 76
+    },
+    {
+      "seq": 29,
+      "op_id": "op_register_asset_cal_2",
+      "phase": "asset_registrations",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_tool_serialized.id}/assets",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_res_tool_serialized"
+      ],
+      "target_alias": "res_tool_serialized",
+      "created_asset_alias": "asset_cal_2",
+      "w10_operation": "asset_register",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-areg-02",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "asset_tag": "INT-CAL-002",
+        "serial_number": "SN-INT-CAL-002",
+        "condition": "fair",
+        "is_bookable": false,
+        "max_booking_duration_minutes": null,
+        "location": "Bench B - Drawer 2",
+        "purchased_at": "2025-11-03",
+        "notes": null,
+        "reason": "Initial synthetic registration for INT-CAL-002"
+      },
+      "expected_status": 201,
+      "audit_action": "asset.registered",
+      "movement_type": "stock_receipt",
+      "expected_on_hand_delta": "1.000",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 76
+    },
+    {
+      "seq": 30,
+      "op_id": "op_register_asset_cnc_1",
+      "phase": "asset_registrations",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_cnc_machine.id}/assets",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_res_cnc_machine"
+      ],
+      "target_alias": "res_cnc_machine",
+      "created_asset_alias": "asset_cnc_1",
+      "w10_operation": "asset_register",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-areg-03",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "asset_tag": "INT-CNC-001",
+        "serial_number": "SN-INT-CNC-001",
+        "condition": "new",
+        "is_bookable": true,
+        "max_booking_duration_minutes": 180,
+        "location": "Floor C - CNC Zone A",
+        "purchased_at": "2026-02-20",
+        "notes": "Synthetic internal note: spindle alignment checked at commissioning.",
+        "reason": "Initial synthetic registration for INT-CNC-001"
+      },
+      "expected_status": 201,
+      "audit_action": "asset.registered",
+      "movement_type": "stock_receipt",
+      "expected_on_hand_delta": "1.000",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 76
+    },
+    {
+      "seq": 31,
+      "op_id": "op_register_asset_cnc_2",
+      "phase": "asset_registrations",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_cnc_machine.id}/assets",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_res_cnc_machine"
+      ],
+      "target_alias": "res_cnc_machine",
+      "created_asset_alias": "asset_cnc_2",
+      "w10_operation": "asset_register",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-areg-04",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "asset_tag": "INT-CNC-002",
+        "serial_number": "SN-INT-CNC-002",
+        "condition": "good",
+        "is_bookable": true,
+        "max_booking_duration_minutes": 120,
+        "location": "Floor C - CNC Zone B",
+        "purchased_at": "2026-01-28",
+        "notes": "Synthetic internal note: collet wrench kept inside enclosure drawer.",
+        "reason": "Initial synthetic registration for INT-CNC-002"
+      },
+      "expected_status": 201,
+      "audit_action": "asset.registered",
+      "movement_type": "stock_receipt",
+      "expected_on_hand_delta": "1.000",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 76
+    },
+    {
+      "seq": 32,
+      "op_id": "op_register_asset_lsr_1",
+      "phase": "asset_registrations",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_laser_machine.id}/assets",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_res_laser_machine"
+      ],
+      "target_alias": "res_laser_machine",
+      "created_asset_alias": "asset_lsr_1",
+      "w10_operation": "asset_register",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-areg-05",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "asset_tag": "INT-LSR-001",
+        "serial_number": "SN-INT-LSR-001",
+        "condition": "good",
+        "is_bookable": true,
+        "max_booking_duration_minutes": 60,
+        "location": "Floor C - Laser Bay 1",
+        "purchased_at": "2026-02-10",
+        "notes": "Synthetic internal note: synthetic optic check fixture note (non-sensitive).",
+        "reason": "Initial synthetic registration for INT-LSR-001"
+      },
+      "expected_status": 201,
+      "audit_action": "asset.registered",
+      "movement_type": "stock_receipt",
+      "expected_on_hand_delta": "1.000",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 76
+    },
+    {
+      "seq": 33,
+      "op_id": "op_register_asset_lsr_2",
+      "phase": "asset_registrations",
+      "method": "POST",
+      "path": "/api/v1/inventory/resources/${res_laser_machine.id}/assets",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_create_res_laser_machine"
+      ],
+      "target_alias": "res_laser_machine",
+      "created_asset_alias": "asset_lsr_2",
+      "w10_operation": "asset_register",
+      "w11_target_type": "resource",
+      "idempotency_key": "m3c-v1-areg-06",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "asset_tag": "INT-LSR-002",
+        "serial_number": "SN-INT-LSR-002",
+        "condition": "fair",
+        "is_bookable": false,
+        "max_booking_duration_minutes": null,
+        "location": "Floor C - Laser Bay 2",
+        "purchased_at": "2024-06-18",
+        "notes": "Synthetic internal note: retired baseline unit kept for history detail checks.",
+        "reason": "Initial synthetic registration for INT-LSR-002"
+      },
+      "expected_status": 201,
+      "audit_action": "asset.registered",
+      "movement_type": "stock_receipt",
+      "expected_on_hand_delta": "1.000",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 76
+    },
+    {
+      "seq": 34,
+      "op_id": "op_retire_asset_lsr_2",
+      "phase": "asset_retirements",
+      "method": "POST",
+      "path": "/api/v1/inventory/assets/${asset_lsr_2.id}/retire",
+      "actor": "int-admin",
+      "depends_on": [
+        "op_register_asset_lsr_2"
+      ],
+      "target_alias": "asset_lsr_2",
+      "resource_alias": "res_laser_machine",
+      "w10_operation": "asset_retire",
+      "w11_target_type": "resource_asset",
+      "idempotency_key": "m3c-v1-aret-lsr2",
+      "headers_required": [
+        "Cookie",
+        "Origin",
+        "X-CSRF-Token",
+        "Idempotency-Key"
+      ],
+      "body": {
+        "reason": "End-of-life synthetic laser cutter retirement for terminal status coverage"
+      },
+      "expected_status": 200,
+      "audit_action": "asset.retired",
+      "movement_type": "retirement_disposal",
+      "expected_on_hand_delta": "-1.000",
+      "expected_revision_delta": 1,
+      "ledger_key_length": 69
+    }
+  ],
+  "verification_plan": {
+    "exact_w10_replays": [
+      {
+        "source_op_id": "op_rcp_pla_01",
+        "w10_operation": "stock_receipt",
+        "idempotency_key": "m3c-v1-rcp-pla-01",
+        "expected_status": 200,
+        "expected_replayed": true,
+        "expected_db_delta": {
+          "movements": 0,
+          "idempotency_records": 0,
+          "audit_logs": 0
+        }
+      },
+      {
+        "source_op_id": "op_pc_pla_zero01",
+        "w10_operation": "physical_count",
+        "idempotency_key": "m3c-v1-pc-pla-02",
+        "expected_status": 200,
+        "expected_replayed": true,
+        "expected_no_change": true,
+        "expected_db_delta": {
+          "movements": 0,
+          "idempotency_records": 0,
+          "audit_logs": 0
+        }
+      },
+      {
+        "source_op_id": "op_retire_asset_lsr_2",
+        "w10_operation": "asset_retire",
+        "idempotency_key": "m3c-v1-aret-lsr2",
+        "expected_status": 200,
+        "expected_replayed": true,
+        "expected_db_delta": {
+          "movements": 0,
+          "idempotency_records": 0,
+          "audit_logs": 0
+        }
+      }
+    ],
+    "w11_outcome_lookups": [
+      {
+        "operation": "stock_receipt",
+        "target_type": "resource",
+        "target_id_ref": "${res_pla_healthy.id}",
+        "idempotency_key": "m3c-v1-rcp-pla-01",
+        "actor": "int-admin",
+        "expected_status": 200,
+        "expected_cache_control": "no-store",
+        "expected_outcome": "committed",
+        "expected_original_status": 201
+      },
+      {
+        "operation": "stock_adjustment",
+        "target_type": "resource",
+        "target_id_ref": "${res_resin_inactive.id}",
+        "idempotency_key": "m3c-v1-adm-rsn-01",
+        "actor": "int-admin",
+        "expected_status": 200,
+        "expected_cache_control": "no-store",
+        "expected_outcome": "committed",
+        "expected_original_status": 201
+      },
+      {
+        "operation": "physical_count",
+        "target_type": "resource",
+        "target_id_ref": "${res_pla_healthy.id}",
+        "idempotency_key": "m3c-v1-pc-pla-02",
+        "actor": "int-admin",
+        "expected_status": 200,
+        "expected_cache_control": "no-store",
+        "expected_outcome": "committed",
+        "expected_original_status": 200
+      },
+      {
+        "operation": "asset_register",
+        "target_type": "resource",
+        "target_id_ref": "${res_cnc_machine.id}",
+        "idempotency_key": "m3c-v1-areg-03",
+        "actor": "int-admin",
+        "expected_status": 200,
+        "expected_cache_control": "no-store",
+        "expected_outcome": "committed",
+        "expected_original_status": 201
+      },
+      {
+        "operation": "asset_retire",
+        "target_type": "resource_asset",
+        "target_id_ref": "${asset_lsr_2.id}",
+        "idempotency_key": "m3c-v1-aret-lsr2",
+        "actor": "int-admin",
+        "expected_status": 200,
+        "expected_cache_control": "no-store",
+        "expected_outcome": "committed",
+        "expected_original_status": 200
+      },
+      {
+        "operation": "stock_receipt",
+        "target_type": "resource",
+        "target_id_ref": "${res_pla_healthy.id}",
+        "idempotency_key": "m3c-v1-never-used-01",
+        "actor": "int-admin",
+        "expected_status": 200,
+        "expected_cache_control": "no-store",
+        "expected_outcome": "unknown",
+        "expected_original_status": null
+      }
+    ],
+    "rbac_and_detail_checks": [
+      {
+        "check": "student_catalog_browse_resources",
+        "actor": "int-student",
+        "method": "GET",
+        "path": "/api/v1/inventory/catalog/resources?limit=100",
+        "expected_status": 200,
+        "expected_total": 8,
+        "omitted_fields": [
+          "sku",
+          "location",
+          "on_hand_qty",
+          "low_stock_threshold",
+          "is_active"
+        ]
+      },
+      {
+        "check": "student_catalog_browse_categories",
+        "actor": "int-student",
+        "method": "GET",
+        "path": "/api/v1/inventory/catalog/categories?limit=100",
+        "expected_status": 200,
+        "expected_total": 4
+      },
+      {
+        "check": "reader_asset_detail_omits_notes",
+        "actor": "int-reader",
+        "method": "GET",
+        "path": "/api/v1/inventory/assets/${asset_cnc_1.id}",
+        "expected_status": 200,
+        "omitted_fields": [
+          "notes"
+        ]
+      },
+      {
+        "check": "reader_asset_admin_detail_denied",
+        "actor": "int-reader",
+        "method": "GET",
+        "path": "/api/v1/inventory/assets/${asset_cnc_1.id}/admin",
+        "expected_status": 403
+      },
+      {
+        "check": "admin_asset_admin_detail_includes_notes",
+        "actor": "int-admin",
+        "method": "GET",
+        "path": "/api/v1/inventory/assets/${asset_cnc_1.id}/admin",
+        "expected_status": 200,
+        "required_fields": [
+          "notes"
+        ]
+      },
+      {
+        "check": "retired_asset_visible_in_detail",
+        "actor": "int-reader",
+        "method": "GET",
+        "path": "/api/v1/inventory/assets/${asset_lsr_2.id}",
+        "expected_status": 200,
+        "expected_field_values": {
+          "status": "retired",
+          "is_bookable": false
+        }
+      },
+      {
+        "check": "reader_w11_lookup_denied",
+        "actor": "int-reader",
+        "method": "GET",
+        "path": "/api/v1/inventory/operations/stock_receipt/outcome?target_id=${res_pla_healthy.id}",
+        "headers": {
+          "Idempotency-Key": "m3c-v1-rcp-pla-01"
+        },
+        "expected_status": 403,
+        "expected_cache_control": "no-store"
+      },
+      {
+        "check": "movement_ledger_reference_pair_filter",
+        "actor": "int-reader",
+        "method": "GET",
+        "path": "/api/v1/inventory/movements?reference_type=purchase_order&reference_id=00000000-0000-4000-8000-00000000c101",
+        "expected_status": 200,
+        "expected_total": 1
+      }
+    ]
+  },
+  "recovery_journal_design": {
+    "purpose": "Support safe interrupted resume without creating duplicate categories/resources or reusing mismatched W10 keys.",
+    "location": "Private file outside repository (never committed; zero cookies, passwords, session tokens, or CSRF tokens).",
+    "suggested_path": "~/.makerspace-v2-integration/private/inventory_fixture_journal.json",
+    "record_fields": [
+      "manifest_version",
+      "manifest_sha256",
+      "api_base_url",
+      "dataset_identity",
+      "actor_email",
+      "actor_uuid",
+      "op_id",
+      "seq",
+      "phase",
+      "state (not_started|pending|committed_verified|unresolved|rejected_halted)",
+      "w10_operation",
+      "target_type",
+      "target_uuid",
+      "idempotency_key",
+      "http_status",
+      "resolved_entity_id",
+      "inventory_revision_after",
+      "on_hand_after",
+      "recorded_at_utc"
+    ],
+    "uncertainty_rules": {
+      "categories_and_resources_non_w10": "On timeout/connection drop before response is persisted, do NOT blindly retry POST. Run read-only lookup by unique slug (categories) or unique SKU (resources) or check is_active (deactivations). Adopt existing ID if present; retry only after confirming absence.",
+      "w10_mutations": "On timeout/connection drop or ambiguous 5xx, do NOT generate a new Idempotency-Key and do NOT blindly repeat POST. Call GET /api/v1/inventory/operations/{operation}/outcome?target_id=<uuid> with the exact Idempotency-Key header. If outcome=committed, record resolved state and refresh resource/asset. If outcome=unknown, stop and inspect safely before deciding whether to re-submit with the exact same key and payload. If outcome=legacy_reconciliation_required, stop for manual reconciliation."
+    },
+    "no_secrets_rule": "Journal must never contain passwords, Cookie headers, session IDs, or X-CSRF-Token values."
+  },
+  "expected_final_state": {
+    "totals": {
+      "categories_delta": 5,
+      "categories_active": 4,
+      "categories_inactive": 1,
+      "resources_delta": 9,
+      "resources_active": 8,
+      "resources_inactive": 1,
+      "resource_types": {
+        "consumable": 5,
+        "reusable_tool": 2,
+        "asset": 2
+      },
+      "stock_status_counts": {
+        "in_stock": 5,
+        "low_stock": 2,
+        "out_of_stock": 2
+      },
+      "assets_delta": 6,
+      "assets_available": 5,
+      "assets_retired": 1,
+      "assets_bookable": 4,
+      "assets_non_bookable": 2,
+      "inventory_movements_delta": 17,
+      "movements_by_type": {
+        "admin_correction": 1,
+        "consumable_adjustment": 2,
+        "loss_write_off": 2,
+        "retirement_disposal": 1,
+        "stock_receipt": 11
+      },
+      "idempotency_records_delta": 18,
+      "durable_records_by_operation": {
+        "asset_register": 6,
+        "asset_retire": 1,
+        "physical_count": 2,
+        "stock_adjustment": 4,
+        "stock_receipt": 5
+      },
+      "mutating_http_operations": 34,
+      "inventory_audit_logs_delta": 34,
+      "audit_logs_by_action": {
+        "asset.registered": 6,
+        "asset.retired": 1,
+        "category.created": 5,
+        "category.deactivated": 1,
+        "inventory.physical_count_adjusted": 1,
+        "inventory.physical_count_verified": 1,
+        "inventory.stock_adjusted": 4,
+        "inventory.stock_receipt_recorded": 5,
+        "resource.created": 9,
+        "resource.deactivated": 1
+      },
+      "expected_inventory_fixture_totals": {
+        "categories": 5,
+        "resources": 9,
+        "resource_assets": 6,
+        "inventory_movements": 17,
+        "idempotency_records": 18,
+        "inventory_business_audit_logs_delta": 34
+      }
+    },
+    "resources": [
+      {
+        "alias": "res_pla_healthy",
+        "sku": "INT-CON-PLA-001",
+        "resource_type": "consumable",
+        "usage_mode": "take_away",
+        "is_active": true,
+        "requires_approval": true,
+        "location": "Bay A - Shelf 1",
+        "on_hand_qty": "10.125",
+        "reserved_qty": "0.000",
+        "allocated_qty": "0.000",
+        "unavailable_qty": "0.000",
+        "available_qty": "10.125",
+        "low_stock_threshold": "3.000",
+        "stock_status": "in_stock",
+        "inventory_revision": "3",
+        "movements": 3,
+        "durable_idempotency_records": 4
+      },
+      {
+        "alias": "res_solder_low",
+        "sku": "INT-CON-SLD-002",
+        "resource_type": "consumable",
+        "usage_mode": "take_away",
+        "is_active": true,
+        "requires_approval": true,
+        "location": "Bay A - Shelf 2",
+        "on_hand_qty": "3.500",
+        "reserved_qty": "0.000",
+        "allocated_qty": "0.000",
+        "unavailable_qty": "0.000",
+        "available_qty": "3.500",
+        "low_stock_threshold": "5.000",
+        "stock_status": "low_stock",
+        "inventory_revision": "1",
+        "movements": 1,
+        "durable_idempotency_records": 1
+      },
+      {
+        "alias": "res_gloves_oos",
+        "sku": "INT-CON-GLV-003",
+        "resource_type": "consumable",
+        "usage_mode": "take_away",
+        "is_active": true,
+        "requires_approval": true,
+        "location": "Bay A - Shelf 3",
+        "on_hand_qty": "0.000",
+        "reserved_qty": "0.000",
+        "allocated_qty": "0.000",
+        "unavailable_qty": "0.000",
+        "available_qty": "0.000",
+        "low_stock_threshold": "2.000",
+        "stock_status": "out_of_stock",
+        "inventory_revision": "2",
+        "movements": 2,
+        "durable_idempotency_records": 2
+      },
+      {
+        "alias": "res_tape_zero_thr",
+        "sku": "INT-CON-TAPE-004",
+        "resource_type": "consumable",
+        "usage_mode": "take_away",
+        "is_active": true,
+        "requires_approval": false,
+        "location": "Bay A - Shelf 2",
+        "on_hand_qty": "2.375",
+        "reserved_qty": "0.000",
+        "allocated_qty": "0.000",
+        "unavailable_qty": "0.000",
+        "available_qty": "2.375",
+        "low_stock_threshold": "0.000",
+        "stock_status": "in_stock",
+        "inventory_revision": "1",
+        "movements": 1,
+        "durable_idempotency_records": 1
+      },
+      {
+        "alias": "res_resin_inactive",
+        "sku": "INT-CON-RSN-005",
+        "resource_type": "consumable",
+        "usage_mode": "take_away",
+        "is_active": false,
+        "requires_approval": true,
+        "location": "Bay A - Cabinet R",
+        "on_hand_qty": "3.000",
+        "reserved_qty": "0.000",
+        "allocated_qty": "0.000",
+        "unavailable_qty": "0.000",
+        "available_qty": "3.000",
+        "low_stock_threshold": "2.000",
+        "stock_status": "in_stock",
+        "inventory_revision": "3",
+        "movements": 3,
+        "durable_idempotency_records": 3
+      },
+      {
+        "alias": "res_tool_pooled_zero",
+        "sku": "INT-TOOL-HEX-001",
+        "resource_type": "reusable_tool",
+        "usage_mode": "take_away",
+        "is_active": true,
+        "requires_approval": false,
+        "location": "Bench B - Drawer 1",
+        "on_hand_qty": "0.000",
+        "reserved_qty": "0.000",
+        "allocated_qty": "0.000",
+        "unavailable_qty": "0.000",
+        "available_qty": "0.000",
+        "low_stock_threshold": "1.000",
+        "stock_status": "out_of_stock",
+        "inventory_revision": "0",
+        "movements": 0,
+        "durable_idempotency_records": 0
+      },
+      {
+        "alias": "res_tool_serialized",
+        "sku": "INT-TOOL-CAL-002",
+        "resource_type": "reusable_tool",
+        "usage_mode": "both",
+        "is_active": true,
+        "requires_approval": true,
+        "location": "Bench B - Drawer 2",
+        "on_hand_qty": "2.000",
+        "reserved_qty": "0.000",
+        "allocated_qty": "0.000",
+        "unavailable_qty": "0.000",
+        "available_qty": "2.000",
+        "low_stock_threshold": "1.000",
+        "stock_status": "in_stock",
+        "inventory_revision": "2",
+        "movements": 2,
+        "durable_idempotency_records": 2
+      },
+      {
+        "alias": "res_cnc_machine",
+        "sku": "INT-EQP-CNC-001",
+        "resource_type": "asset",
+        "usage_mode": "onsite_only",
+        "is_active": true,
+        "requires_approval": true,
+        "location": "Floor C - CNC Zone",
+        "on_hand_qty": "2.000",
+        "reserved_qty": "0.000",
+        "allocated_qty": "0.000",
+        "unavailable_qty": "0.000",
+        "available_qty": "2.000",
+        "low_stock_threshold": "1.000",
+        "stock_status": "in_stock",
+        "inventory_revision": "2",
+        "movements": 2,
+        "durable_idempotency_records": 2
+      },
+      {
+        "alias": "res_laser_machine",
+        "sku": "INT-EQP-LSR-002",
+        "resource_type": "asset",
+        "usage_mode": "onsite_only",
+        "is_active": true,
+        "requires_approval": true,
+        "location": "Floor C - Laser Zone",
+        "on_hand_qty": "1.000",
+        "reserved_qty": "0.000",
+        "allocated_qty": "0.000",
+        "unavailable_qty": "0.000",
+        "available_qty": "1.000",
+        "low_stock_threshold": "1.000",
+        "stock_status": "low_stock",
+        "inventory_revision": "3",
+        "movements": 3,
+        "durable_idempotency_records": 3
+      }
+    ],
+    "assets": [
+      {
+        "alias": "asset_cal_1",
+        "asset_tag": "INT-CAL-001",
+        "serial_number": "SN-INT-CAL-001",
+        "resource_alias": "res_tool_serialized",
+        "condition": "good",
+        "status": "available",
+        "is_bookable": true,
+        "max_booking_duration_minutes": 120,
+        "has_internal_notes": false
+      },
+      {
+        "alias": "asset_cal_2",
+        "asset_tag": "INT-CAL-002",
+        "serial_number": "SN-INT-CAL-002",
+        "resource_alias": "res_tool_serialized",
+        "condition": "fair",
+        "status": "available",
+        "is_bookable": false,
+        "max_booking_duration_minutes": null,
+        "has_internal_notes": false
+      },
+      {
+        "alias": "asset_cnc_1",
+        "asset_tag": "INT-CNC-001",
+        "serial_number": "SN-INT-CNC-001",
+        "resource_alias": "res_cnc_machine",
+        "condition": "new",
+        "status": "available",
+        "is_bookable": true,
+        "max_booking_duration_minutes": 180,
+        "has_internal_notes": true
+      },
+      {
+        "alias": "asset_cnc_2",
+        "asset_tag": "INT-CNC-002",
+        "serial_number": "SN-INT-CNC-002",
+        "resource_alias": "res_cnc_machine",
+        "condition": "good",
+        "status": "available",
+        "is_bookable": true,
+        "max_booking_duration_minutes": 120,
+        "has_internal_notes": true
+      },
+      {
+        "alias": "asset_lsr_1",
+        "asset_tag": "INT-LSR-001",
+        "serial_number": "SN-INT-LSR-001",
+        "resource_alias": "res_laser_machine",
+        "condition": "good",
+        "status": "available",
+        "is_bookable": true,
+        "max_booking_duration_minutes": 60,
+        "has_internal_notes": true
+      },
+      {
+        "alias": "asset_lsr_2",
+        "asset_tag": "INT-LSR-002",
+        "serial_number": "SN-INT-LSR-002",
+        "resource_alias": "res_laser_machine",
+        "condition": "fair",
+        "status": "retired",
+        "is_bookable": false,
+        "max_booking_duration_minutes": null,
+        "has_internal_notes": true
+      }
+    ]
+  },
+  "frontend_coverage_matrix": [
+    {
+      "surface": "Category list & hierarchy (active/inactive/root/child)",
+      "covered": true,
+      "fixtures": [
+        "cat_consumables",
+        "cat_filament",
+        "cat_tools",
+        "cat_machines",
+        "cat_archived"
+      ]
+    },
+    {
+      "surface": "Resource list filters (resource_type, usage_mode, is_active, requires_approval, location, q, sort)",
+      "covered": true,
+      "fixtures": [
+        "res_pla_healthy",
+        "res_solder_low",
+        "res_gloves_oos",
+        "res_tape_zero_thr",
+        "res_resin_inactive",
+        "res_tool_pooled_zero",
+        "res_tool_serialized",
+        "res_cnc_machine",
+        "res_laser_machine"
+      ]
+    },
+    {
+      "surface": "W16 stock_status filter (in_stock / low_stock / out_of_stock)",
+      "covered": true,
+      "fixtures": [
+        "res_pla_healthy (in_stock)",
+        "res_tape_zero_thr (in_stock, thr=0)",
+        "res_resin_inactive (in_stock, inactive)",
+        "res_solder_low (low_stock)",
+        "res_laser_machine (low_stock)",
+        "res_gloves_oos (out_of_stock)",
+        "res_tool_pooled_zero (out_of_stock)"
+      ]
+    },
+    {
+      "surface": "3-decimal precision & BIGINT revision string handling",
+      "covered": true,
+      "fixtures": [
+        "res_pla_healthy (10.125, rev='3')",
+        "res_solder_low (3.500)",
+        "res_tape_zero_thr (2.375)"
+      ]
+    },
+    {
+      "surface": "Inactive resource display & reconciliation rules",
+      "covered": true,
+      "fixtures": [
+        "res_resin_inactive (3.000, admin_correction + loss_write_off)"
+      ]
+    },
+    {
+      "surface": "Serialized asset list/detail (available, bookable vs non-bookable, conditions new/good/fair)",
+      "covered": true,
+      "fixtures": [
+        "asset_cal_1",
+        "asset_cal_2",
+        "asset_cnc_1",
+        "asset_cnc_2",
+        "asset_lsr_1"
+      ]
+    },
+    {
+      "surface": "Retired terminal asset visibility & non-bookability",
+      "covered": true,
+      "fixtures": [
+        "asset_lsr_2"
+      ]
+    },
+    {
+      "surface": "INV-014 privileged admin notes separation (/assets/{id} vs /assets/{id}/admin)",
+      "covered": true,
+      "fixtures": [
+        "asset_cnc_1",
+        "asset_cnc_2",
+        "asset_lsr_1",
+        "asset_lsr_2"
+      ]
+    },
+    {
+      "surface": "Movement ledger filters (movement_type, resource_id, asset_id, reference pair, q, pagination)",
+      "covered": true,
+      "fixtures": [
+        "17 ledger rows across 5 movement types + purchase_order reference pair"
+      ]
+    },
+    {
+      "surface": "W10 idempotent replay (200, replayed=true) for receipt, zero-diff count, retire",
+      "covered": true,
+      "fixtures": [
+        "op_rcp_pla_01",
+        "op_pc_pla_zero01",
+        "op_retire_asset_lsr_2"
+      ]
+    },
+    {
+      "surface": "W11 recovery outcomes (committed for all 5 operations + unknown never-used key)",
+      "covered": true,
+      "fixtures": [
+        "stock_receipt",
+        "stock_adjustment",
+        "physical_count",
+        "asset_register",
+        "asset_retire",
+        "m3c-v1-never-used-01"
+      ]
+    },
+    {
+      "surface": "Student-safe catalog browse (8 active resources, 4 active categories, allowlisted fields)",
+      "covered": true,
+      "fixtures": [
+        "all 8 active resources",
+        "all 4 active categories"
+      ]
+    },
+    {
+      "surface": "Pooled positive-stock reusable_tool balance",
+      "covered": false,
+      "reason": "Blocked by approved API contract (_require_aggregate_consumable forbids receipts/adjustments/physical counts on non-consumables)."
+    },
+    {
+      "surface": "Asset statuses reserved / allocated / maintenance / damaged / lost & conditions damaged / unusable",
+      "covered": false,
+      "reason": "Requires downstream Phase 5 request/allocation/booking/damage/maintenance workflows; metadata PATCH rejects setting damaged/unusable on available assets."
+    },
+    {
+      "surface": "Non-zero reserved_qty / allocated_qty / unavailable_qty counters & workflow movements",
+      "covered": false,
+      "reason": "Requires pool_reservation, checkout_allocation, physical_return, consumable_issue, damage_mark_unavailable, maintenance_start/complete workflows outside Inventory APIs."
+    },
+    {
+      "surface": "W11 legacy_reconciliation_required outcome",
+      "covered": false,
+      "reason": "Requires pre-W10 unlinked inventory_movements rows without idempotency_records, which cannot be produced through current W10 APIs."
+    }
+  ],
+  "limitations_and_deferred_states": [
+    "Pooled (asset-less) positive-stock reusable_tool balance cannot be seeded via approved Inventory APIs because _require_aggregate_consumable() blocks receipts, adjustments, and physical counts on non-consumables. res_tool_pooled_zero intentionally remains at 0.000.",
+    "Asset statuses reserved, allocated, maintenance, damaged, and lost require downstream Phase 5 workflows (requests, allocations, bookings, damage reports, maintenance records) and are deferred.",
+    "Asset conditions damaged and unusable cannot be set on available assets through PATCH /api/v1/inventory/assets/{asset_id} (blocked 409 LIFECYCLE_CONFLICT).",
+    "Non-zero reserved_qty, allocated_qty, and unavailable_qty counters and movement types pool_reservation, reservation_release, checkout_allocation, physical_return, consumable_issue, damage_mark_unavailable, maintenance_start, and maintenance_complete are deferred.",
+    "W11 legacy_reconciliation_required outcome cannot be produced via current W10 APIs because every W10 mutation writes a durable idempotency_records row atomically.",
+    "Categories and resources creation/deactivation are not W10-idempotent; fixture execution must reconcile uncertain outcomes via read-only unique-slug/unique-SKU/is_active lookups rather than blind POST retries.",
+    "Auth, session, and bootstrap audit log counts vary by environment; Inventory fixture runs always emit exactly 34 Inventory business audit events."
+  ],
+  "derived_from_manifest_sha256": "6e7d8f6c5d2651cd9bd10a563bc630407e891e5790e633f79fd68a8f6f613129"
+}

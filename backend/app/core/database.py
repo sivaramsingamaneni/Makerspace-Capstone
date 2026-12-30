@@ -7,7 +7,7 @@ from sqlalchemy import Engine, MetaData, create_engine, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.core.config import get_settings
+from app.core.config import get_settings, require_ordinary_target
 
 NAMING_CONVENTION: dict[str, str] = {
     "ix": "ix_%(column_0_label)s",
@@ -87,6 +87,7 @@ def get_session_factory() -> sessionmaker[Session]:
 
 def get_db() -> Generator[Session, None, None]:
     """Yield a database session and ensure it is always closed."""
+    require_ordinary_target()
     session = get_session_factory()()
     try:
         yield session
@@ -96,5 +97,6 @@ def get_db() -> Generator[Session, None, None]:
 
 def ping_database() -> None:
     """Execute a lightweight SELECT 1 query to verify database connectivity."""
+    require_ordinary_target()
     with get_engine().connect() as connection:
         connection.execute(text("SELECT 1"))

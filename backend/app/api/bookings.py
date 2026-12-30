@@ -88,6 +88,7 @@ def list_bookable_assets(
         ResourceAsset.is_bookable.is_(True),
         ResourceAsset.usage_mode.in_(("onsite_only", "both")),
         ResourceAsset.status == "available",
+        ResourceAsset.condition.notin_(("damaged", "unusable")),
     )
     stmt = (
         select(ResourceAsset, Resource.name)

@@ -25,7 +25,8 @@ GRANT SELECT, INSERT ON TABLE
     public.audit_logs,
     public.inventory_movements,
     public.request_reviews,
-    public.booking_events
+    public.booking_events,
+    public.idempotency_records
 TO makerspace_v2_test_runtime;
 
 -- Domain operational tables: SELECT, INSERT, UPDATE only (no DELETE / TRUNCATE)

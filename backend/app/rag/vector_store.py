@@ -1,24 +1,42 @@
 """FAISS IndexFlatIP persistence with immutable build files & atomic pointer (Phase 9.8, M1)."""
 
+from __future__ import annotations
+
 import hashlib
 import json
+import logging
 import os
 import threading
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import TYPE_CHECKING, Any
 
-import faiss
 import numpy as np
+
+if TYPE_CHECKING:
+    import faiss
 
 POINTER_FILENAME = "current.json"
 _WRITE_LOCK = threading.Lock()
+logger = logging.getLogger(__name__)
 
 
 class VectorStoreError(Exception):
-    """Raised when FAISS index/manifest state is invalid or corrupted."""
+    """Raised when the vector store or its native backend is unavailable."""
+
+
+def _load_faiss() -> ModuleType:
+    # Python serializes imports and caches successful loads. A failed load is
+    # surfaced for this operation and may be attempted again by a later request.
+    try:
+        import faiss
+    except ImportError as exc:
+        logger.warning("FAISS initialization failed.", exc_info=True)
+        raise VectorStoreError("Vector search backend is unavailable.") from exc
+    return faiss
 
 
 @dataclass(frozen=True)
@@ -93,12 +111,15 @@ class FaissVectorStore:
         expected_build_id: str | None = None,
         expected_chunk_count: int | None = None,
         expected_model: str | None = None,
+        runtime: ModuleType | None = None,
     ) -> tuple[faiss.Index, dict[str, Any]]:
         if not index_file.exists() or not manifest_file.exists():
             raise VectorStoreError("Vector index is not initialized.")
+        if runtime is None:
+            runtime = _load_faiss()
         try:
             manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
-            index = faiss.read_index(str(index_file))
+            index = runtime.read_index(str(index_file))
         except Exception as exc:
             raise VectorStoreError("Vector index or manifest could not be loaded.") from exc
 
@@ -164,9 +185,10 @@ class FaissVectorStore:
         if vectors.shape[0] != len(entries):
             raise VectorStoreError("Vector count does not match manifest entry count.")
 
+        runtime = _load_faiss()
         with _WRITE_LOCK:
             self.index_dir.mkdir(parents=True, exist_ok=True)
-            index = faiss.IndexFlatIP(self.expected_dim)
+            index = runtime.IndexFlatIP(self.expected_dim)
             if vectors.shape[0] > 0:
                 index.add(np.ascontiguousarray(vectors, dtype=np.float32))
 
@@ -206,7 +228,7 @@ class FaissVectorStore:
             }
 
             try:
-                faiss.write_index(index, str(tmp_index))
+                runtime.write_index(index, str(tmp_index))
                 tmp_manifest.write_text(json.dumps(manifest), encoding="utf-8")
                 os.replace(tmp_index, index_file)
                 os.replace(tmp_manifest, manifest_file)
@@ -218,6 +240,7 @@ class FaissVectorStore:
                     expected_build_id=build_id,
                     expected_chunk_count=len(entries),
                     expected_model=model,
+                    runtime=runtime,
                 )
 
                 tmp_pointer.write_text(json.dumps(pointer), encoding="utf-8")

@@ -78,10 +78,14 @@ def test_cors_middleware_allows_explicit_origin_and_denies_unknown_origin() -> N
         headers={
             "Origin": "http://localhost:5173",
             "Access-Control-Request-Method": "POST",
-            "Access-Control-Request-Headers": "Content-Type, X-CSRF-Token",
+            "Access-Control-Request-Headers": "Content-Type, X-CSRF-Token, Idempotency-Key",
         },
     )
     assert allowed_preflight.status_code == 200
+    assert (
+        "idempotency-key"
+        in allowed_preflight.headers["access-control-allow-headers"].lower()
+    )
     assert allowed_preflight.headers.get("access-control-allow-origin") == "http://localhost:5173"
     assert allowed_preflight.headers.get("access-control-allow-credentials") == "true"
     assert allowed_preflight.headers.get("access-control-allow-origin") != "*"

@@ -3,6 +3,7 @@
 Authenticated strictly as ``makerspace_v2_test_runtime``.
 """
 
+import uuid
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -10,7 +11,12 @@ from decimal import Decimal
 import pytest
 from app.core.config import Settings, get_settings
 from app.core.database import get_db, validate_v2_test_database_target
-from app.core.permissions import REPORTING_PERMISSIONS
+from app.core.permissions import (
+    PERM_AUDIT_READ,
+    PERM_INVENTORY_MANAGE,
+    PERM_INVENTORY_READ,
+    REPORTING_PERMISSIONS,
+)
 from app.core.rate_limit import login_rate_limiter
 from app.core.security import hash_password
 from app.main import create_app
@@ -19,6 +25,8 @@ from app.models import (
     BookingEvent,
     Category,
     DamageReport,
+    IdempotencyRecord,
+    InventoryMovement,
     MachineBooking,
     MaintenanceRecord,
     Notification,
@@ -188,6 +196,23 @@ def test_notifications_audit_and_reporting_end_to_end(
                 on_hand_qty=Decimal(5),
             )
             ok_res.low_stock_threshold = Decimal(1)
+            # Active depleted & inactive low-stock verify exclusive dashboard counts vs
+            # inclusive /reports/low-stock replenishment semantics (Phase 4.8.2B / W16).
+            oos_res = make_resource(
+                setup,
+                cat,
+                resource_type="consumable",
+                on_hand_qty=Decimal(0),
+            )
+            oos_res.low_stock_threshold = Decimal(2)
+            inact_low_res = make_resource(
+                setup,
+                cat,
+                resource_type="consumable",
+                on_hand_qty=Decimal(1),
+            )
+            inact_low_res.low_stock_threshold = Decimal(3)
+            inact_low_res.is_active = False
             asset = make_asset(setup, ok_res, is_bookable=True, status="available")
 
             req = ResourceRequest(
@@ -252,7 +277,7 @@ def test_notifications_audit_and_reporting_end_to_end(
             user_ids = [user_a.id, user_b.id, admin.id]
             role_ids = [admin_role.id]
             cat_ids = [cat.id]
-            res_ids = [low_res.id, ok_res.id]
+            res_ids = [low_res.id, ok_res.id, oos_res.id, inact_low_res.id]
             asset_ids = [asset.id]
             proj_ids = [proj.id]
             req_ids = [req.id]
@@ -326,9 +351,11 @@ def test_notifications_audit_and_reporting_end_to_end(
         r_dash = admin_client.get("/api/v1/reports/dashboard?upcoming_hours=48")
         assert r_dash.status_code == 200, r_dash.text
         dash = r_dash.json()
-        assert dash["inventory"]["active_resource_count"] == 2
+        assert dash["inventory"]["active_resource_count"] == 3
         assert Decimal(str(dash["inventory"]["total_on_hand_qty"])) == Decimal(7)
+        # W16 exclusive dashboard counts: low_res only (excludes oos_res & inactive row)
         assert dash["inventory"]["low_stock_count"] == 1
+        assert dash["inventory"]["out_of_stock_count"] == 1
         assert dash["pending_requests_count"] == 1
         assert dash["active_allocations_count"] == 1
         assert dash["upcoming_bookings_count"] == 1
@@ -337,10 +364,14 @@ def test_notifications_audit_and_reporting_end_to_end(
         assert dash["projects_by_status"]["active"] == 1
         assert f"rep-a-{suffix}@example.com" not in r_dash.text
 
+        # W16 replenishment compatibility: /reports/low-stock stays inclusive (includes avail=0)
         r_low = admin_client.get("/api/v1/reports/low-stock")
         assert r_low.status_code == 200
-        assert r_low.json()["total"] == 1
-        assert r_low.json()["items"][0]["id"] == str(res_ids[0])
+        low_body = r_low.json()
+        assert low_body["total"] == 2
+        assert {item["id"] for item in low_body["items"]} == {str(res_ids[0]), str(res_ids[2])}
+        assert all(item["sku"] is not None for item in low_body["items"])
+        assert all(item["low_stock_threshold"] is not None for item in low_body["items"])
     finally:
         with Session(pg_engine) as cleanup:
             if res_ids:
@@ -377,6 +408,238 @@ def test_notifications_audit_and_reporting_end_to_end(
                 cleanup.execute(delete(Role).where(Role.id.in_(role_ids)))
             if created_perm_ids:
                 cleanup.execute(delete(Permission).where(Permission.id.in_(created_perm_ids)))
+            if user_ids:
+                cleanup.execute(delete(User).where(User.id.in_(user_ids)))
+            cleanup.commit()
+
+
+def test_phase_4_8_3l_c_independent_audit_read_and_ledger_boundaries(
+    rt_engine: Engine,
+    pg_engine: Engine,
+) -> None:
+    """Verify independent audit.read, inventory.read, and inventory.manage boundaries (L-C)."""
+    suffix = make_unique_suffix()
+    password = "Makerspace-Strong-Password-2026!"
+
+    user_ids: list[uuid.UUID] = []
+    role_ids: list[uuid.UUID] = []
+    created_perm_ids: list[uuid.UUID] = []
+    cat_ids: list[uuid.UUID] = []
+    res_ids: list[uuid.UUID] = []
+
+    try:
+        with Session(pg_engine) as setup:
+            perm_map: dict[str, Permission] = {}
+            for code in (PERM_AUDIT_READ, PERM_INVENTORY_READ, PERM_INVENTORY_MANAGE):
+                p = setup.execute(
+                    select(Permission).where(Permission.code == code)
+                ).scalar_one_or_none()
+                if p is None:
+                    p = Permission(code=code)
+                    setup.add(p)
+                    setup.flush()
+                    created_perm_ids.append(p.id)
+                perm_map[code] = p
+
+            pw_hash = hash_password(password)
+            role_specs: dict[str, tuple[str, ...]] = {
+                "inv_read": (PERM_INVENTORY_READ,),
+                "inv_manage": (PERM_INVENTORY_MANAGE,),
+                "inv_rm": (PERM_INVENTORY_READ, PERM_INVENTORY_MANAGE),
+                "audit_only": (PERM_AUDIT_READ,),
+            }
+            emails: dict[str, str] = {}
+            actor_ids: dict[str, uuid.UUID] = {}
+            for key, perms in role_specs.items():
+                role = Role(name=f"lc_{key}_{suffix}")
+                email = f"lc-{key}-{suffix}@example.edu"
+                user = User(
+                    email=email,
+                    full_name=f"LC {key}",
+                    password_hash=pw_hash,
+                    is_active=True,
+                )
+                setup.add_all([role, user])
+                setup.flush()
+                role_ids.append(role.id)
+                user_ids.append(user.id)
+                emails[key] = email
+                actor_ids[key] = user.id
+                for code in perms:
+                    setup.add(
+                        RolePermission(role_id=role.id, permission_id=perm_map[code].id)
+                    )
+                setup.add(UserRole(user_id=user.id, role_id=role.id))
+
+            cat = Category(
+                name=f"LC Cat {suffix}", slug=f"lc-cat-{suffix}", is_active=True
+            )
+            setup.add(cat)
+            setup.flush()
+            res = Resource(
+                category_id=cat.id,
+                sku=f"LC-SKU-{suffix}",
+                name="LC Filament",
+                resource_type="consumable",
+                usage_mode="take_away",
+                unit_of_measure="kg",
+                on_hand_qty=Decimal("5.000"),
+                low_stock_threshold=Decimal("1.000"),
+                is_active=True,
+            )
+            setup.add(res)
+            setup.flush()
+            movement = InventoryMovement(
+                resource_id=res.id,
+                resource_type="consumable",
+                movement_type="stock_receipt",
+                quantity=Decimal("1.000"),
+                on_hand_before=Decimal("4.000"),
+                on_hand_after=Decimal("5.000"),
+                reserved_before=Decimal("0.000"),
+                reserved_after=Decimal("0.000"),
+                allocated_before=Decimal("0.000"),
+                allocated_after=Decimal("0.000"),
+                unavailable_before=Decimal("0.000"),
+                unavailable_after=Decimal("0.000"),
+                actor_id=actor_ids["inv_rm"],
+                reason="LC boundary seed movement",
+            )
+            setup.add(movement)
+            setup.commit()
+            cat_ids.append(cat.id)
+            res_ids.append(res.id)
+            res_id = res.id
+            movement_id = movement.id
+
+        def _boundary_snapshot() -> tuple:
+            with Session(pg_engine) as snap:
+                r = snap.get(Resource, res_id)
+                assert r is not None
+                counters = (
+                    r.on_hand_qty,
+                    r.reserved_qty,
+                    r.allocated_qty,
+                    r.unavailable_qty,
+                    int(r.inventory_revision),
+                    r.is_active,
+                )
+                moves = tuple(
+                    snap.execute(
+                        select(InventoryMovement.id).order_by(
+                            InventoryMovement.id.asc()
+                        )
+                    ).all()
+                )
+                biz_audits = tuple(
+                    snap.execute(
+                        select(AuditLog.id)
+                        .where(~AuditLog.action.like("auth.%"))
+                        .order_by(AuditLog.id.asc())
+                    ).all()
+                )
+                idems = tuple(
+                    snap.execute(
+                        select(IdempotencyRecord.id).order_by(
+                            IdempotencyRecord.id.asc()
+                        )
+                    ).all()
+                )
+                notifs = tuple(
+                    snap.execute(
+                        select(Notification.id).order_by(Notification.id.asc())
+                    ).all()
+                )
+                return (counters, moves, biz_audits, idems, notifs)
+
+        clients: dict[str, TestClient] = {}
+        headers: dict[str, dict[str, str]] = {}
+        for key, email in emails.items():
+            c = _make_client(rt_engine)
+            headers[key] = _login(c, email, password)
+            clients[key] = c
+
+        # A. inventory.read without audit.read cannot access /api/v1/audit-logs
+        r_a = clients["inv_read"].get("/api/v1/audit-logs")
+        assert r_a.status_code == 403, r_a.text
+        assert r_a.json() == {"detail": "Insufficient permissions."}
+
+        # B. inventory.manage (alone or with inventory.read) without audit.read cannot read audits
+        for key in ("inv_manage", "inv_rm"):
+            r_b = clients[key].get("/api/v1/audit-logs")
+            assert r_b.status_code == 403, (key, r_b.text)
+            assert r_b.json() == {"detail": "Insufficient permissions."}
+
+        # C. audit.read without inventory.read/manage can access /api/v1/audit-logs
+        r_c = clients["audit_only"].get("/api/v1/audit-logs?action=auth.login&limit=10")
+        assert r_c.status_code == 200, r_c.text
+        assert r_c.json()["total"] >= 4
+        assert "password_hash" not in r_c.text.lower()
+        assert "token_hash" not in r_c.text.lower()
+
+        # D. audit.read alone (and single R or M) cannot mutate inventory; zero business effects
+        before_snap = _boundary_snapshot()
+        for key in ("audit_only", "inv_read", "inv_manage"):
+            r_d = clients[key].post(
+                f"/api/v1/inventory/resources/{res_id}/receipts",
+                json={"quantity": "2.000", "reason": f"Denied receipt by {key}"},
+                headers={**headers[key], "Idempotency-Key": uuid.uuid4().hex},
+            )
+            assert r_d.status_code == 403, (key, r_d.text)
+            assert r_d.json()["code"] == "PERMISSION_DENIED"
+            assert _boundary_snapshot() == before_snap
+
+        # E. Movement ledger follows inventory.read, not audit.read or inventory.manage alone
+        for key in ("inv_read", "inv_rm"):
+            r_ok = clients[key].get(
+                "/api/v1/inventory/movements",
+                params={"resource_id": str(res_id)},
+            )
+            assert r_ok.status_code == 200, (key, r_ok.text)
+            assert str(movement_id) in {item["id"] for item in r_ok.json()["items"]}
+
+        for key in ("audit_only", "inv_manage"):
+            r_denied_mv = clients[key].get(
+                "/api/v1/inventory/movements",
+                params={"resource_id": str(res_id)},
+            )
+            assert r_denied_mv.status_code == 403, (key, r_denied_mv.text)
+            assert r_denied_mv.json()["code"] == "PERMISSION_DENIED"
+    finally:
+        with Session(pg_engine) as cleanup:
+            if user_ids:
+                cleanup.execute(
+                    delete(IdempotencyRecord).where(
+                        IdempotencyRecord.actor_id.in_(user_ids)
+                    )
+                )
+            if res_ids:
+                cleanup.execute(
+                    delete(InventoryMovement).where(
+                        InventoryMovement.resource_id.in_(res_ids)
+                    )
+                )
+                cleanup.execute(delete(Resource).where(Resource.id.in_(res_ids)))
+            if cat_ids:
+                cleanup.execute(delete(Category).where(Category.id.in_(cat_ids)))
+            if user_ids:
+                cleanup.execute(
+                    delete(Notification).where(Notification.recipient_id.in_(user_ids))
+                )
+                cleanup.execute(delete(AuditLog).where(AuditLog.actor_id.in_(user_ids)))
+                cleanup.execute(
+                    delete(UserSession).where(UserSession.user_id.in_(user_ids))
+                )
+                cleanup.execute(delete(UserRole).where(UserRole.user_id.in_(user_ids)))
+            if role_ids:
+                cleanup.execute(
+                    delete(RolePermission).where(RolePermission.role_id.in_(role_ids))
+                )
+                cleanup.execute(delete(Role).where(Role.id.in_(role_ids)))
+            if created_perm_ids:
+                cleanup.execute(
+                    delete(Permission).where(Permission.id.in_(created_perm_ids))
+                )
             if user_ids:
                 cleanup.execute(delete(User).where(User.id.in_(user_ids)))
             cleanup.commit()

@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.bookings import BookingEvent, BookingExtension, MachineBooking
+from app.models.catalog import Resource
 from app.models.maintenance import MaintenanceRecord
 from app.services.audit import record_audit_log
 from app.services.errors import (
@@ -18,6 +19,7 @@ from app.services.errors import (
 from app.services.guards import (
     assert_asset_bookable,
     lock_assets,
+    require_active_resource,
     require_active_user,
     require_open_project,
 )
@@ -94,6 +96,10 @@ class BookingService:
             require_open_project(session, project_id)
 
         asset = lock_assets(session, [asset_id])[asset_id]
+        parent_resource = session.execute(
+            select(Resource).where(Resource.id == asset.resource_id)
+        ).scalar_one()
+        require_active_resource(parent_resource)
         assert_asset_bookable(asset, start_time=start_time, end_time=end_time)
 
         booking = MachineBooking(
@@ -165,6 +171,10 @@ class BookingService:
         if booking.project_id is not None:
             require_open_project(session, booking.project_id)
 
+        parent_resource = session.execute(
+            select(Resource).where(Resource.id == asset.resource_id)
+        ).scalar_one()
+        require_active_resource(parent_resource)
         assert_asset_bookable(asset, start_time=booking.start_time, end_time=booking.end_time)
         _ensure_no_booking_conflicts(
             session,
@@ -547,6 +557,10 @@ class BookingService:
         if approve:
             if booking.status not in ACTIVE_BOOKING_STATUSES:
                 raise ConflictError("Booking is no longer active.")
+            parent_resource = session.execute(
+                select(Resource).where(Resource.id == asset.resource_id)
+            ).scalar_one()
+            require_active_resource(parent_resource)
             _ensure_no_booking_conflicts(
                 session,
                 asset_id=asset.id,

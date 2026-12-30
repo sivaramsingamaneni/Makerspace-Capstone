@@ -1,6 +1,7 @@
 """Application liveness and database readiness health check endpoints."""
 
-from typing import Literal
+from collections.abc import Callable
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, status
 from fastapi.responses import JSONResponse
@@ -43,6 +44,10 @@ def health_check(settings: Settings = Depends(get_settings)) -> HealthResponse: 
     )
 
 
+def get_database_ping() -> Callable[[], None]:
+    return ping_database
+
+
 @router.get(
     "/health/db",
     response_model=DatabaseHealthResponse,
@@ -55,10 +60,12 @@ def health_check(settings: Settings = Depends(get_settings)) -> HealthResponse: 
     },
     summary="Database readiness check",
 )
-def database_health_check() -> DatabaseHealthResponse | JSONResponse:
+def database_health_check(
+    ping: Annotated[Callable[[], None], Depends(get_database_ping)],
+) -> DatabaseHealthResponse | JSONResponse:
     """Verify PostgreSQL connectivity using SELECT 1 without exposing secrets."""
     try:
-        ping_database()
+        ping()
     except (SQLAlchemyError, ValueError, OSError):
         payload = DatabaseHealthResponse(status="unavailable", database="unavailable")
         return JSONResponse(

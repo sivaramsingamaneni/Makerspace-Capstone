@@ -16,7 +16,9 @@ PERM_REQUESTS_READ_ALL = "requests.read_all"
 PERM_REQUESTS_REVIEW = "requests.review"
 PERM_ALLOCATIONS_MANAGE = "allocations.manage"
 PERM_RETURNS_RECORD = "returns.record"
+PERM_INVENTORY_BROWSE = "inventory.browse"
 PERM_INVENTORY_READ = "inventory.read"
+PERM_INVENTORY_MANAGE = "inventory.manage"
 
 PERM_BOOKINGS_CREATE = "bookings.create"
 PERM_BOOKINGS_READ_ALL = "bookings.read_all"
@@ -52,7 +54,9 @@ WORKFLOW_PERMISSIONS: tuple[str, ...] = (
     PERM_REQUESTS_REVIEW,
     PERM_ALLOCATIONS_MANAGE,
     PERM_RETURNS_RECORD,
+    PERM_INVENTORY_BROWSE,
     PERM_INVENTORY_READ,
+    PERM_INVENTORY_MANAGE,
 )
 
 OPERATIONS_PERMISSIONS: tuple[str, ...] = (

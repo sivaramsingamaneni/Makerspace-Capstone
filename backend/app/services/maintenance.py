@@ -16,13 +16,17 @@ from app.models.maintenance import (
     MaintenanceRecord,
 )
 from app.services.audit import record_audit_log
+from app.services.damage import restore_asset_if_eligible
 from app.services.errors import ConflictError, NotFoundError, ValidationError
-from app.services.guards import lock_assets, require_active_user
-from app.services.inventory import InventoryService, lock_resources
+from app.services.guards import (
+    RESTORABLE_CONDITIONS,
+    lock_asset_restoration_target,
+    lock_assets,
+    require_active_user,
+)
 
 ACTIVE_BOOKING_STATUSES = ("approved", "checked_in")
 ACTIVE_MAINTENANCE_STATUSES = ("planned", "in_progress")
-UNRESOLVED_DAMAGE_STATUSES = ("open", "investigating", "repairing")
 
 
 class MaintenanceService:
@@ -183,6 +187,7 @@ class MaintenanceService:
         inspected_by: uuid.UUID,
         inspected_at: datetime,
         inspection_notes: str | None = None,
+        restored_condition: str | None = None,
     ) -> MaintenanceRecord:
         """Complete maintenance and restore asset ONLY if inspection passed and clear (X5)."""
         if actual_end < actual_start:
@@ -193,26 +198,35 @@ class MaintenanceService:
             raise ValidationError(f"Invalid inspection_outcome: '{inspection_outcome}'.")
         if inspected_at < actual_end:
             raise ValidationError("inspected_at cannot precede actual_end.")
+        if restored_condition is not None and restored_condition not in RESTORABLE_CONDITIONS:
+            raise ValidationError(
+                f"restored_condition must be one of {sorted(RESTORABLE_CONDITIONS)}."
+            )
 
         require_active_user(session, inspected_by, "Inspector")
 
         maint_ref = session.execute(
-            select(MaintenanceRecord.id, MaintenanceRecord.asset_id).where(
-                MaintenanceRecord.id == maintenance_id
-            )
+            select(
+                MaintenanceRecord.id, MaintenanceRecord.asset_id, MaintenanceRecord.resource_id
+            ).where(MaintenanceRecord.id == maintenance_id)
         ).one_or_none()
         if maint_ref is None:
             raise NotFoundError(f"Maintenance record '{maintenance_id}' not found.")
 
-        asset = None
+        resource = asset = None
         if maint_ref.asset_id is not None:
-            asset = lock_assets(session, [maint_ref.asset_id])[maint_ref.asset_id]
+            resource, asset = lock_asset_restoration_target(
+                session, maint_ref.resource_id, maint_ref.asset_id
+            )
 
         record = session.execute(
             select(MaintenanceRecord)
             .where(MaintenanceRecord.id == maintenance_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         ).scalar_one()
+        if (record.resource_id, record.asset_id) != (maint_ref.resource_id, maint_ref.asset_id):
+            raise ConflictError("Maintenance record target changed while acquiring locks.")
 
         if record.status not in ACTIVE_MAINTENANCE_STATUSES:
             raise ConflictError(
@@ -231,43 +245,21 @@ class MaintenanceService:
         session.flush()
 
         restored = False
-        if asset is not None:
+        if asset is not None and resource is not None:
             if inspection_outcome == "passed":
-                other_damage = session.execute(
-                    select(DamageReport.id).where(
-                        DamageReport.asset_id == asset.id,
-                        DamageReport.status.in_(UNRESOLVED_DAMAGE_STATUSES),
-                    )
-                ).first()
-                other_maint = session.execute(
-                    select(MaintenanceRecord.id).where(
-                        MaintenanceRecord.asset_id == asset.id,
-                        MaintenanceRecord.id != record.id,
-                        MaintenanceRecord.status.in_(ACTIVE_MAINTENANCE_STATUSES),
-                    )
-                ).first()
-                if other_damage is None and other_maint is None and asset.status != "available":
-                    resource = lock_resources(session, [asset.resource_id])[asset.resource_id]
-                    asset.status = "available"
-                    if resource.unavailable_qty >= Decimal(1):
-                        InventoryService.apply_movement(
-                            session,
-                            resource_id=resource.id,
-                            asset_id=asset.id,
-                            movement_type="maintenance_complete",
-                            quantity=Decimal(1),
-                            unavailable_delta=Decimal(-1),
-                            actor_id=inspected_by,
-                            reason=f"Passed inspection for maintenance {record.id}",
-                            reference_type="maintenance_record",
-                            reference_id=record.id,
-                            locked_resource=resource,
-                        )
-                    restored = True
-            else:
-                # failed or conditional_hold: asset must remain unavailable
-                if asset.status == "available":
-                    asset.status = "maintenance"
+                restored = restore_asset_if_eligible(
+                    session,
+                    resource=resource,
+                    asset=asset,
+                    restored_condition=restored_condition,
+                    actor_id=inspected_by,
+                    reason=f"Passed inspection for maintenance {record.id}",
+                    reference_type="maintenance_record",
+                    reference_id=record.id,
+                )
+            elif asset.status == "available":
+                # Failed or conditional-hold inspections keep the unit unavailable.
+                asset.status = "maintenance"
 
         record_audit_log(
             session,

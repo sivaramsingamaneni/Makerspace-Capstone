@@ -5,6 +5,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -26,6 +27,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
 RESOURCE_TYPES = ("asset", "reusable_tool", "consumable")
+MAX_BOOKING_DURATION_MINUTES = 2**31 - 1
 USAGE_MODES = ("take_away", "onsite_only", "both")
 ASSET_STATUSES = (
     "available",
@@ -131,6 +133,10 @@ class Resource(Base):
         CheckConstraint("unavailable_qty >= 0", name="unavailable_qty_non_negative"),
         CheckConstraint("low_stock_threshold >= 0", name="low_stock_threshold_non_negative"),
         CheckConstraint(
+            "inventory_revision >= 0",
+            name="inventory_revision_non_negative",
+        ),
+        CheckConstraint(
             "reserved_qty + unavailable_qty <= on_hand_qty",
             name="reserved_plus_unavailable_le_on_hand",
         ),
@@ -208,6 +214,12 @@ class Resource(Base):
         Numeric(14, 3),
         nullable=False,
         default=Decimal("0"),
+        server_default=text("0"),
+    )
+    inventory_revision: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        default=0,
         server_default=text("0"),
     )
     requires_approval: Mapped[bool] = mapped_column(
