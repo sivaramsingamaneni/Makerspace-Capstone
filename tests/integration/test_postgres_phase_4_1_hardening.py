@@ -27,6 +27,7 @@ from app.models import (
     BookingEvent,
     Category,
     DamageReport,
+    IdempotencyRecord,
     InventoryMovement,
     MachineBooking,
     MaintenanceRecord,
@@ -97,13 +98,17 @@ def _make_client(rt_engine: Engine) -> TestClient:
     return TestClient(app)
 
 
-def _login(client: TestClient, email: str, password: str) -> None:
+def _login(client: TestClient, email: str, password: str) -> dict[str, str]:
     resp = client.post(
         "/api/v1/auth/login",
         json={"email": email, "password": password},
         headers={"Origin": "http://localhost:5173"},
     )
     assert resp.status_code == 200, resp.text
+    return {
+        "Origin": "http://localhost:5173",
+        "X-CSRF-Token": str(resp.json()["csrf_token"]),
+    }
 
 
 def test_phase_4_1_hardening_end_to_end(rt_engine: Engine, pg_engine: Engine) -> None:
@@ -275,7 +280,14 @@ def test_phase_4_1_hardening_end_to_end(rt_engine: Engine, pg_engine: Engine) ->
         db.add(req_item)
         db.commit()
 
-        cat_active_id, cat_a_id, cat_b_id = cat_active.id, cat_a.id, cat_b.id
+        cat_active_id, cat_inactive_id, cat_a_id, cat_b_id = (
+            cat_active.id,
+            cat_inactive.id,
+            cat_a.id,
+            cat_b.id,
+        )
+        browse_role_id = browse_role.id
+        browse_perm_id = perm_map[PERM_INVENTORY_BROWSE].id
         res_active_id, res_inactive_id = res_active.id, res_inactive.id
         machine_res_id, inactive_machine_res_id = machine_res.id, inactive_machine_res.id
         asset_ok_id, asset_inact_id, asset_dmg_id = asset_ok.id, asset_inact.id, asset_dmg.id
@@ -283,23 +295,113 @@ def test_phase_4_1_hardening_end_to_end(rt_engine: Engine, pg_engine: Engine) ->
 
     try:
         # 1. INV-001: Student-safe catalog endpoints (permission-based, strict allowlist)
+        expected_resource_keys = {
+            "id",
+            "category_id",
+            "name",
+            "description",
+            "resource_type",
+            "usage_mode",
+            "unit_of_measure",
+            "requires_approval",
+            "in_stock",
+            "available_qty",
+        }
+        expected_category_keys = {"id", "name", "slug", "description", "parent_id"}
+
+        def _authz_snapshot(resource_id: uuid.UUID) -> tuple:
+            with Session(pg_engine) as snap:
+                res = snap.get(Resource, resource_id)
+                assert res is not None
+                counters = (
+                    res.on_hand_qty,
+                    res.reserved_qty,
+                    res.allocated_qty,
+                    res.unavailable_qty,
+                    int(res.inventory_revision),
+                    res.is_active,
+                )
+                assets = tuple(
+                    snap.execute(
+                        select(
+                            ResourceAsset.id,
+                            ResourceAsset.status,
+                            ResourceAsset.condition,
+                            ResourceAsset.is_bookable,
+                        ).order_by(ResourceAsset.id.asc())
+                    ).all()
+                )
+                movements = tuple(
+                    snap.execute(
+                        select(InventoryMovement.id).order_by(
+                            InventoryMovement.id.asc()
+                        )
+                    ).all()
+                )
+                biz_audits = tuple(
+                    snap.execute(
+                        select(AuditLog.id)
+                        .where(~AuditLog.action.like("auth.%"))
+                        .order_by(AuditLog.id.asc())
+                    ).all()
+                )
+                idems = tuple(
+                    snap.execute(
+                        select(IdempotencyRecord.id).order_by(
+                            IdempotencyRecord.id.asc()
+                        )
+                    ).all()
+                )
+                notifs = tuple(
+                    snap.execute(
+                        select(Notification.id).order_by(Notification.id.asc())
+                    ).all()
+                )
+                return (counters, assets, movements, biz_audits, idems, notifs)
+
         anon = _make_client(rt_engine)
         assert anon.get("/api/v1/inventory/catalog/resources").status_code == 401
 
         plain_c = _make_client(rt_engine)
         _login(plain_c, f"p41-pl-{suffix}@example.edu", password)
-        assert plain_c.get("/api/v1/inventory/catalog/resources").status_code == 403
+        for path in (
+            "/api/v1/inventory/catalog/resources",
+            f"/api/v1/inventory/catalog/resources/{res_active_id}",
+            "/api/v1/inventory/catalog/categories",
+        ):
+            r_denied_plain = plain_c.get(path)
+            assert r_denied_plain.status_code == 403, path
+            assert r_denied_plain.json()["code"] == "PERMISSION_DENIED"
 
         br_c = _make_client(rt_engine)
-        _login(br_c, f"p41-br-{suffix}@example.edu", password)
-        # Browser does NOT have inventory.read
-        assert br_c.get("/api/v1/inventory/resources").status_code == 403
+        br_headers = _login(br_c, f"p41-br-{suffix}@example.edu", password)
+        # Browser has inventory.browse ONLY (no inventory.read or inventory.manage)
+        snap_before_br_denied = _authz_snapshot(res_active_id)
+        for admin_path in (
+            "/api/v1/inventory/resources",
+            "/api/v1/inventory/assets",
+            "/api/v1/inventory/movements",
+        ):
+            r_admin_denied = br_c.get(admin_path)
+            assert r_admin_denied.status_code == 403, admin_path
+            assert r_admin_denied.json()["code"] == "PERMISSION_DENIED"
+        r_mut_denied = br_c.post(
+            f"/api/v1/inventory/resources/{res_active_id}/receipts",
+            json={"quantity": "1.000", "reason": "Unauthorized browse mutation"},
+            headers={**br_headers, "Idempotency-Key": uuid.uuid4().hex},
+        )
+        assert r_mut_denied.status_code == 403, r_mut_denied.text
+        assert r_mut_denied.json()["code"] == "PERMISSION_DENIED"
+        assert _authz_snapshot(res_active_id) == snap_before_br_denied
 
         r_cat = br_c.get("/api/v1/inventory/catalog/categories")
         assert r_cat.status_code == 200
-        cat_ids_returned = {item["id"] for item in r_cat.json()["items"]}
+        cat_items = r_cat.json()["items"]
+        cat_ids_returned = {item["id"] for item in cat_items}
         assert str(cat_active_id) in cat_ids_returned
-        assert all("is_active" not in item for item in r_cat.json()["items"])
+        assert str(cat_inactive_id) not in cat_ids_returned
+        for item in cat_items:
+            assert set(item.keys()) == expected_category_keys
 
         r_res = br_c.get("/api/v1/inventory/catalog/resources", params={"in_stock_only": "true"})
         assert r_res.status_code == 200
@@ -308,21 +410,52 @@ def test_phase_4_1_hardening_end_to_end(rt_engine: Engine, pg_engine: Engine) ->
         assert str(res_active_id) in returned_ids
         assert str(res_inactive_id) not in returned_ids
         for item in items:
-            for forbidden in (
-                "sku",
-                "location",
-                "on_hand_qty",
-                "reserved_qty",
-                "allocated_qty",
-                "unavailable_qty",
-                "low_stock_threshold",
-                "is_active",
-            ):
-                assert forbidden not in item
+            assert set(item.keys()) == expected_resource_keys
 
-        # Inactive detail returns 404
+        # Name search must not match hidden SKU values
+        r_sku_search = br_c.get(
+            "/api/v1/inventory/catalog/resources",
+            params={"q": "SECRET-SKU"},
+        )
+        assert r_sku_search.status_code == 200
+        assert r_sku_search.json()["items"] == []
+        assert r_sku_search.json()["total"] == 0
+
+        # Inactive detail returns 404; active detail uses exact 10-field allowlist
         assert br_c.get(f"/api/v1/inventory/catalog/resources/{res_inactive_id}").status_code == 404
-        assert br_c.get(f"/api/v1/inventory/catalog/resources/{res_active_id}").status_code == 200
+        r_detail = br_c.get(f"/api/v1/inventory/catalog/resources/{res_active_id}")
+        assert r_detail.status_code == 200
+        assert set(r_detail.json().keys()) == expected_resource_keys
+
+        # Explicit revocation and re-grant of inventory.browse on same authenticated session
+        snap_before_revoke = _authz_snapshot(res_active_id)
+        with Session(pg_engine) as db:
+            db.execute(
+                delete(RolePermission).where(
+                    RolePermission.role_id == browse_role_id,
+                    RolePermission.permission_id == browse_perm_id,
+                )
+            )
+            db.commit()
+        for path in (
+            "/api/v1/inventory/catalog/resources",
+            f"/api/v1/inventory/catalog/resources/{res_active_id}",
+            "/api/v1/inventory/catalog/categories",
+        ):
+            r_revoked = br_c.get(path)
+            assert r_revoked.status_code == 403, path
+            assert r_revoked.json()["code"] == "PERMISSION_DENIED"
+        assert _authz_snapshot(res_active_id) == snap_before_revoke
+
+        with Session(pg_engine) as db:
+            db.add(RolePermission(role_id=browse_role_id, permission_id=browse_perm_id))
+            db.commit()
+        for path in (
+            "/api/v1/inventory/catalog/resources",
+            f"/api/v1/inventory/catalog/resources/{res_active_id}",
+            "/api/v1/inventory/catalog/categories",
+        ):
+            assert br_c.get(path).status_code == 200, path
 
         # 2. INV-003: Asset condition/status/bookability invariants
         with Session(rt_engine) as db:

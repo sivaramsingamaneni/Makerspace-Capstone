@@ -247,7 +247,7 @@ def test_stock_receipts_adjustments_idempotency_concurrency_and_append_only(
             c.post(
                 f"/api/v1/inventory/resources/{uuid.uuid4()}/receipts",
                 json={"quantity": "1", "reason": "Missing"},
-                headers=h,
+                headers={**h, "Idempotency-Key": uuid.uuid4().hex},
             ).status_code
             == 404
         )
@@ -344,7 +344,7 @@ def test_stock_receipts_adjustments_idempotency_concurrency_and_append_only(
                 "quantity_delta": "1.000",
                 "reason": "Found misplaced spool",
             },
-            headers=h,
+            headers={**h, "Idempotency-Key": uuid.uuid4().hex},
         )
         assert r_admin.status_code == 201, r_admin.text
         assert Decimal(r_admin.json()["resource"]["on_hand_qty"]) == Decimal("9.000")
@@ -357,7 +357,7 @@ def test_stock_receipts_adjustments_idempotency_concurrency_and_append_only(
                 "quantity_delta": "-1.000",
                 "reason": "Damaged spool discarded",
             },
-            headers=h,
+            headers={**h, "Idempotency-Key": uuid.uuid4().hex},
         )
         assert r_loss.status_code == 201, r_loss.text
         assert Decimal(r_loss.json()["resource"]["on_hand_qty"]) == Decimal("8.000")
@@ -426,24 +426,27 @@ def test_stock_receipts_adjustments_idempotency_concurrency_and_append_only(
                 },
             ),
         ):
-            bad_resp = c.post(bad_path, json=bad_body, headers=h)
+            bad_resp = c.post(
+                bad_path,
+                json=bad_body,
+                headers={**h, "Idempotency-Key": uuid.uuid4().hex},
+            )
             assert bad_resp.status_code == 422, f"{bad_path} {bad_body} -> {bad_resp.status_code}"
 
         assert _count_movements(pg_engine, cons_id) == mv_before
 
         # 6. Insufficient stock & reserved + unavailable > on_hand -> 409 + rollback
-        assert (
-            c.post(
-                f"/api/v1/inventory/resources/{cons_id}/adjustments",
-                json={
-                    "movement_type": "loss_write_off",
-                    "quantity_delta": "-100",
-                    "reason": "Exceeds on-hand",
-                },
-                headers=h,
-            ).status_code
-            == 409
+        exceeds_on_hand = c.post(
+            f"/api/v1/inventory/resources/{cons_id}/adjustments",
+            json={
+                "movement_type": "loss_write_off",
+                "quantity_delta": "-100",
+                "reason": "Exceeds on-hand",
+            },
+            headers={**h, "Idempotency-Key": uuid.uuid4().hex},
         )
+        assert exceeds_on_hand.status_code == 409
+        assert exceeds_on_hand.json()["code"] == "INSUFFICIENT_STOCK"
         with Session(pg_engine) as db:
             res_row = db.execute(select(Resource).where(Resource.id == cons_id)).scalar_one()
             res_row.reserved_qty = Decimal("5.000")
@@ -451,18 +454,17 @@ def test_stock_receipts_adjustments_idempotency_concurrency_and_append_only(
             db.commit()
 
         # Dropping on_hand from 8 to 6 would violate reserved(5) + unavailable(2) <= on_hand(6)
-        assert (
-            c.post(
-                f"/api/v1/inventory/resources/{cons_id}/adjustments",
-                json={
-                    "movement_type": "consumable_adjustment",
-                    "quantity_delta": "-2.000",
-                    "reason": "Would breach reserved+unavailable",
-                },
-                headers=h,
-            ).status_code
-            == 409
+        breaches_reserved_stock = c.post(
+            f"/api/v1/inventory/resources/{cons_id}/adjustments",
+            json={
+                "movement_type": "consumable_adjustment",
+                "quantity_delta": "-2.000",
+                "reason": "Would breach reserved+unavailable",
+            },
+            headers={**h, "Idempotency-Key": uuid.uuid4().hex},
         )
+        assert breaches_reserved_stock.status_code == 409
+        assert breaches_reserved_stock.json()["code"] == "INSUFFICIENT_STOCK"
         assert _count_movements(pg_engine, cons_id) == mv_before
 
         # Verify on_hand remained 8.000 after rollbacks
@@ -503,19 +505,24 @@ def test_stock_receipts_adjustments_idempotency_concurrency_and_append_only(
         assert _count_movements(pg_engine, cons_id) == mv_before + 4
 
         # Verify audit logs written for receipts & adjustments (not duplicated on replays)
+        # and W13 top-level AuditLog.reason matches after_data["reason"].
         with Session(pg_engine) as chk:
-            actions = (
-                chk.execute(
-                    select(AuditLog.action).where(
-                        AuditLog.entity_type == "resource",
-                        AuditLog.entity_id == cons_id,
-                    )
+            audit_rows = chk.execute(
+                select(AuditLog.action, AuditLog.reason, AuditLog.after_data).where(
+                    AuditLog.entity_type == "resource",
+                    AuditLog.entity_id == cons_id,
                 )
-                .scalars()
-                .all()
-            )
+            ).all()
+            actions = [r.action for r in audit_rows]
             assert actions.count("inventory.stock_receipt_recorded") == 5  # 1 initial + 4 conc
             assert actions.count("inventory.stock_adjusted") == 3  # neg + admin + loss
+            assert all(r.reason == r.after_data["reason"] for r in audit_rows)
+            adj_reasons = {r.reason for r in audit_rows if r.action == "inventory.stock_adjusted"}
+            assert adj_reasons == {
+                "Cycle count shrinkage",
+                "Found misplaced spool",
+                "Damaged spool discarded",
+            }
     finally:
         with Session(pg_engine) as cl:
             cl.execute(delete(IdempotencyRecord))

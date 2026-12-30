@@ -4,25 +4,27 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models.catalog import Resource
+from app.models.catalog import Resource, ResourceAsset
+from app.models.inventory import InventoryMovement
 from app.models.maintenance import (
     DAMAGE_SEVERITIES,
     DamageReport,
     MaintenanceRecord,
 )
 from app.models.requests import ResourceAllocation, ResourceReturn
+from app.services.assets import ACTIVE_ALLOCATION_STATUSES
 from app.services.audit import record_audit_log
 from app.services.errors import ConflictError, NotFoundError, ValidationError
 from app.services.guards import (
-    NON_OPERATIONAL_CONDITIONS,
     RESTORABLE_CONDITIONS,
+    lock_asset_restoration_target,
     lock_assets,
     require_active_user,
 )
-from app.services.inventory import InventoryService, lock_resources
+from app.services.inventory import InventoryService
 from app.services.notifications import emit_notification
 
 UNRESOLVED_DAMAGE_STATUSES = ("open", "investigating", "repairing")
@@ -32,6 +34,107 @@ ACTIVE_MAINTENANCE_STATUSES = ("planned", "in_progress")
 
 def _is_integer_decimal(value: Decimal) -> bool:
     return value == value.to_integral_value()
+
+
+def restore_asset_if_eligible(
+    session: Session,
+    *,
+    resource: Resource,
+    asset: ResourceAsset,
+    restored_condition: str | None,
+    actor_id: uuid.UUID,
+    reason: str,
+    reference_type: str,
+    reference_id: uuid.UUID,
+) -> bool:
+    """Restore a locked target after the caller has flushed its terminal workflow status."""
+    condition = asset.condition if restored_condition is None else restored_condition
+    if asset.status not in ("damaged", "maintenance") or condition not in RESTORABLE_CONDITIONS:
+        return False
+
+    if (
+        session.execute(
+            select(ResourceAllocation.id).where(
+                ResourceAllocation.asset_id == asset.id,
+                ResourceAllocation.status.in_(ACTIVE_ALLOCATION_STATUSES),
+            )
+        ).first()
+        is not None
+    ):
+        return False
+    if (
+        session.execute(
+            select(DamageReport.id).where(
+                DamageReport.asset_id == asset.id,
+                DamageReport.status.in_(UNRESOLVED_DAMAGE_STATUSES),
+            )
+        ).first()
+        is not None
+    ):
+        return False
+    if (
+        session.execute(
+            select(MaintenanceRecord.id).where(
+                MaintenanceRecord.asset_id == asset.id,
+                MaintenanceRecord.status.in_(ACTIVE_MAINTENANCE_STATUSES),
+            )
+        ).first()
+        is not None
+    ):
+        return False
+
+    # Intake and scheduling do not take stock out of availability. Release only
+    # the outstanding hold recorded for this unit, regardless of which job clears it.
+    held = session.execute(
+        select(
+            func.coalesce(
+                func.sum(
+                    InventoryMovement.unavailable_after - InventoryMovement.unavailable_before
+                ),
+                0,
+            )
+        ).where(
+            InventoryMovement.resource_id == resource.id,
+            InventoryMovement.asset_id == asset.id,
+        )
+    ).scalar_one()
+    if held not in (0, 1) or held > resource.unavailable_qty:
+        return False
+    if held == 1:
+        # NULL linkage is pooled or unattributed at the resource level, never a
+        # hold owned by this asset. GROUP BY keeps that bucket separate, and HAVING
+        # prevents a deficit in any bucket from offsetting another bucket's hold.
+        net_units = func.sum(
+            InventoryMovement.unavailable_after - InventoryMovement.unavailable_before
+        )
+        outstanding = (
+            select(net_units.label("outstanding_units"))
+            .where(InventoryMovement.resource_id == resource.id)
+            .group_by(InventoryMovement.asset_id)
+            .having(net_units > 0)
+            .subquery()
+        )
+        total_held = session.execute(
+            select(func.coalesce(func.sum(outstanding.c.outstanding_units), 0))
+        ).scalar_one()
+        if total_held > resource.unavailable_qty:
+            return False
+        InventoryService.apply_movement(
+            session,
+            resource_id=resource.id,
+            asset_id=asset.id,
+            movement_type="maintenance_complete",
+            quantity=Decimal(1),
+            unavailable_delta=Decimal(-1),
+            actor_id=actor_id,
+            reason=reason,
+            reference_type=reference_type,
+            reference_id=reference_id,
+            locked_resource=resource,
+        )
+    asset.condition = condition
+    asset.status = "available"
+    return True
 
 
 class DamageReportService:
@@ -176,14 +279,20 @@ class DamageReportService:
         if report_ref is None:
             raise NotFoundError(f"Damage report '{damage_report_id}' not found.")
 
-        # Acquire asset lock BEFORE checking sibling damage/maintenance rows
-        asset = None
+        resource = asset = None
         if report_ref.asset_id is not None:
-            asset = lock_assets(session, [report_ref.asset_id])[report_ref.asset_id]
+            resource, asset = lock_asset_restoration_target(
+                session, report_ref.resource_id, report_ref.asset_id
+            )
 
         report = session.execute(
-            select(DamageReport).where(DamageReport.id == damage_report_id).with_for_update()
+            select(DamageReport)
+            .where(DamageReport.id == damage_report_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         ).scalar_one()
+        if (report.resource_id, report.asset_id) != (report_ref.resource_id, report_ref.asset_id):
+            raise ConflictError("Damage report target changed while acquiring locks.")
 
         if report.status in TERMINAL_DAMAGE_STATUSES:
             raise ConflictError(f"Damage report is already in terminal status '{report.status}'.")
@@ -200,51 +309,22 @@ class DamageReportService:
         session.flush()
 
         restored = False
-        if restore_asset_if_clear and status == "resolved" and asset is not None:
-            other_damage = session.execute(
-                select(DamageReport.id).where(
-                    DamageReport.asset_id == asset.id,
-                    DamageReport.id != report.id,
-                    DamageReport.status.in_(UNRESOLVED_DAMAGE_STATUSES),
-                )
-            ).first()
-            active_maint = session.execute(
-                select(MaintenanceRecord.id).where(
-                    MaintenanceRecord.asset_id == asset.id,
-                    MaintenanceRecord.status.in_(ACTIVE_MAINTENANCE_STATUSES),
-                )
-            ).first()
-            if (
-                other_damage is None
-                and active_maint is None
-                and asset.status not in ("available", "retired", "lost")
-            ):
-                if (
-                    asset.condition in NON_OPERATIONAL_CONDITIONS
-                    and restored_condition is None
-                ):
-                    # INV-003: do not restore a damaged/unusable asset without clearing condition.
-                    pass
-                else:
-                    resource = lock_resources(session, [asset.resource_id])[asset.resource_id]
-                    if restored_condition is not None:
-                        asset.condition = restored_condition
-                    asset.status = "available"
-                    if resource.unavailable_qty >= Decimal(1):
-                        InventoryService.apply_movement(
-                            session,
-                            resource_id=resource.id,
-                            asset_id=asset.id,
-                            movement_type="maintenance_complete",
-                            quantity=Decimal(1),
-                            unavailable_delta=Decimal(-1),
-                            actor_id=resolved_by,
-                            reason=f"Asset cleared after resolving damage report {report.id}",
-                            reference_type="damage_report",
-                            reference_id=report.id,
-                            locked_resource=resource,
-                        )
-                    restored = True
+        if (
+            restore_asset_if_clear
+            and status == "resolved"
+            and resource is not None
+            and asset is not None
+        ):
+            restored = restore_asset_if_eligible(
+                session,
+                resource=resource,
+                asset=asset,
+                restored_condition=restored_condition,
+                actor_id=resolved_by,
+                reason=f"Asset cleared after resolving damage report {report.id}",
+                reference_type="damage_report",
+                reference_id=report.id,
+            )
 
         record_audit_log(
             session,

@@ -264,6 +264,61 @@ def test_resource_crud_filters_sorting_permissions_and_soft_deactivate(
             ).status_code
             == 422
         )
+        # 3b. W03: explicit JSON null threshold rejected on POST (422 VALIDATION_ERROR)
+        r_create_null = c.post(
+            "/api/v1/inventory/resources",
+            json={
+                "category_id": str(cat_b_id),
+                "sku": f"NULL-{suffix}",
+                "name": "Null Threshold",
+                "resource_type": "consumable",
+                "usage_mode": "take_away",
+                "low_stock_threshold": None,
+            },
+            headers=h,
+        )
+        assert r_create_null.status_code == 422
+        assert r_create_null.json()["code"] == "VALIDATION_ERROR"
+        assert isinstance(r_create_null.json()["detail"], list)
+        # 3c. W18/W03: POST excess precision, above-max, and non-finite string thresholds -> 422
+        bad_skus = []
+        with Session(pg_engine) as chk:
+            created_audits_before = len(
+                chk.scalars(
+                    select(AuditLog.id).where(
+                        AuditLog.actor_id == mgr_id,
+                        AuditLog.action == "resource.created",
+                    )
+                ).all()
+            )
+        for idx, bad_val in enumerate(("0.0001", "100000000000", "NaN")):
+            bad_sku = f"BADT-{idx}-{suffix}"
+            bad_skus.append(bad_sku)
+            r_bad_thresh = c.post(
+                "/api/v1/inventory/resources",
+                json={
+                    "category_id": str(cat_b_id),
+                    "sku": bad_sku,
+                    "name": "Bad Create Threshold",
+                    "resource_type": "consumable",
+                    "usage_mode": "take_away",
+                    "low_stock_threshold": bad_val,
+                },
+                headers=h,
+            )
+            assert r_bad_thresh.status_code == 422, f"{bad_val}: {r_bad_thresh.text}"
+            assert r_bad_thresh.json()["code"] == "VALIDATION_ERROR"
+        with Session(pg_engine) as chk:
+            assert chk.scalars(select(Resource.id).where(Resource.sku.in_(bad_skus))).all() == []
+            created_audits_after = len(
+                chk.scalars(
+                    select(AuditLog.id).where(
+                        AuditLog.actor_id == mgr_id,
+                        AuditLog.action == "resource.created",
+                    )
+                ).all()
+            )
+            assert created_audits_after == created_audits_before
         # 4. missing category -> 404
         assert (
             c.post(
@@ -303,6 +358,59 @@ def test_resource_crud_filters_sorting_permissions_and_soft_deactivate(
         assert Decimal(cons_data["on_hand_qty"]) == Decimal(0)
         assert Decimal(cons_data["available_qty"]) == Decimal(0)
         assert Decimal(cons_data["low_stock_threshold"]) == Decimal("2.5")
+        assert cons_data["sku"] == f"PLA-{suffix}"
+        assert cons_data["created_at"] is not None
+        assert cons_data["updated_at"] is not None
+
+        # W03: PATCH explicit null rejects (persisted value unchanged); omitted preserves; 0 valid
+        r_patch_null = c.patch(
+            f"/api/v1/inventory/resources/{cons_id}",
+            json={"low_stock_threshold": None},
+            headers=h,
+        )
+        assert r_patch_null.status_code == 422
+        assert r_patch_null.json()["code"] == "VALIDATION_ERROR"
+        assert Decimal(
+            c.get(f"/api/v1/inventory/resources/{cons_id}").json()["low_stock_threshold"]
+        ) == Decimal("2.5")
+        r_patch_omit = c.patch(
+            f"/api/v1/inventory/resources/{cons_id}",
+            json={"name": "PLA Filament 100%"},
+            headers=h,
+        )
+        assert r_patch_omit.status_code == 200
+        assert Decimal(r_patch_omit.json()["low_stock_threshold"]) == Decimal("2.5")
+        r_patch_zero = c.patch(
+            f"/api/v1/inventory/resources/{cons_id}",
+            json={"low_stock_threshold": "0"},
+            headers=h,
+        )
+        assert r_patch_zero.status_code == 200
+        assert Decimal(r_patch_zero.json()["low_stock_threshold"]) == Decimal(0)
+
+        resource_url = f"/api/v1/inventory/resources/{cons_id}"
+        max_threshold = c.patch(
+            resource_url, json={"low_stock_threshold": "99999999999.999"}, headers=h
+        )
+        assert max_threshold.status_code == 200, max_threshold.text
+        for invalid in ("0.0001", "100000000000", None):
+            denied_threshold = c.patch(
+                resource_url, json={"low_stock_threshold": invalid}, headers=h
+            )
+            assert denied_threshold.status_code == 422, denied_threshold.text
+            assert denied_threshold.json()["code"] == "VALIDATION_ERROR"
+        assert Decimal(c.get(resource_url).json()["low_stock_threshold"]) == Decimal(
+            "99999999999.999"
+        )
+
+        assert (
+            c.patch(
+                f"/api/v1/inventory/resources/{cons_id}",
+                json={"low_stock_threshold": "2.5"},
+                headers=h,
+            ).status_code
+            == 200
+        )
 
         # Duplicate SKU -> 409
         assert (
@@ -442,10 +550,14 @@ def test_resource_crud_filters_sorting_permissions_and_soft_deactivate(
             ]
             == 1
         )
-        # low_stock_only: consumable (avail 0 <= 2.5) matches; asset (avail 5 > 1) does not
+        # W16 (jointly approved contract change in Phase 4.8.2B):
+        # low_stock_only is now exclusive (available > 0 AND available <= threshold).
+        # Consumable (avail 0, threshold 2.5) is out_of_stock, NOT low_stock; asset (avail 5 > 1)
+        # is in_stock. Previously this asserted inclusive overlap returning [cons_id].
         low_resp = c.get("/api/v1/inventory/resources", params={"low_stock_only": "true"})
         assert low_resp.status_code == 200
-        assert [item["id"] for item in low_resp.json()["items"]] == [cons_id]
+        assert low_resp.json()["total"] == 0
+        assert low_resp.json()["items"] == []
 
         # Escaped LIKE search for literal "%"
         q_resp = c.get("/api/v1/inventory/resources", params={"q": "100%"})

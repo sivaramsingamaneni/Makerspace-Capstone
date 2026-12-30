@@ -189,9 +189,20 @@ def test_intelligence_ask_all_operations_security_and_read_only(
             on_hand_qty=Decimal(2),
             allocated_qty=Decimal(1),
         )
-        db.add_all([laser, pla, drill])
+        # Depleted consumable verifies AI restock answer keeps inclusive replenishment semantics.
+        empty_resin = Resource(
+            category_id=cat.id,
+            sku=f"NLQ-R-{suffix}",
+            name="Empty Resin",
+            resource_type="consumable",
+            usage_mode="take_away",
+            unit_of_measure="bottle",
+            on_hand_qty=Decimal("0.000"),
+            low_stock_threshold=Decimal("2.000"),
+        )
+        db.add_all([laser, pla, drill, empty_resin])
         db.flush()
-        res_ids.extend([laser.id, pla.id, drill.id])
+        res_ids.extend([laser.id, pla.id, drill.id, empty_resin.id])
 
         a_laser = ResourceAsset(
             resource_id=laser.id,
@@ -283,8 +294,11 @@ def test_intelligence_ask_all_operations_security_and_read_only(
             (
                 {"operation": "consumable_stock", "low_stock_only": True, "limit": 10},
                 "Which consumables need restocking?",
-                lambda b: b["data"]["low_stock_total"] == 1
-                and b["data"]["items"][0]["name"] == "PLA Spool",
+                lambda b: b["data"]["low_stock_total"] == 2
+                and {i["name"] for i in b["data"]["items"]} == {"PLA Spool", "Empty Resin"}
+                and "PLA Spool" in b["explanation"]
+                and "Empty Resin" in b["explanation"]
+                and "available_qty <= low_stock_threshold" in b["metric_definition"],
             ),
             (
                 {"operation": "consumable_depletion", "days": 30, "limit": 5},

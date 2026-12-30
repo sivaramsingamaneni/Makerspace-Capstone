@@ -2,7 +2,7 @@
 
 import uuid
 from collections.abc import Iterable
-from decimal import Decimal
+from decimal import Context, Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,9 +13,11 @@ from app.services.errors import (
     ConflictError,
     DuplicateOperationError,
     InsufficientStockError,
+    InventoryBalanceBoundsError,
     NotFoundError,
     ValidationError,
 )
+from app.services.inventory_numbers import normalize_inventory_quantity
 
 
 def format_idempotency_key(operation: str, raw_key: str | None) -> str | None:
@@ -38,21 +40,27 @@ def _is_integer_decimal(value: Decimal) -> bool:
 def lock_resources(
     session: Session,
     resource_ids: Iterable[uuid.UUID],
+    *,
+    refresh: bool = False,
+    no_key_update: bool = False,
 ) -> dict[uuid.UUID, Resource]:
-    """Lock one or more ``resources`` rows in deterministic ascending ID order."""
+    """Lock resources in ascending ID order.
+
+    Callers that update only non-key fields and then lock assets can opt in to
+    FOR NO KEY UPDATE to allow asset-first workflows' foreign-key checks.
+    """
     ordered_ids = sorted(set(resource_ids))
     if not ordered_ids:
         return {}
-    rows = (
-        session.execute(
-            select(Resource)
-            .where(Resource.id.in_(ordered_ids))
-            .order_by(Resource.id.asc())
-            .with_for_update()
-        )
-        .scalars()
-        .all()
+    stmt = (
+        select(Resource)
+        .where(Resource.id.in_(ordered_ids))
+        .order_by(Resource.id.asc())
+        .with_for_update(key_share=no_key_update)
     )
+    if refresh:
+        stmt = stmt.execution_options(populate_existing=True)
+    rows = session.execute(stmt).scalars().all()
     found = {row.id: row for row in rows}
     missing = [str(rid) for rid in ordered_ids if rid not in found]
     if missing:
@@ -93,12 +101,19 @@ class InventoryService:
         """Apply validated counter deltas to a locked resource and enqueue a ledger row."""
         if movement_type not in MOVEMENT_TYPES:
             raise ValidationError(f"Invalid movement_type: '{movement_type}'.")
+        quantity = normalize_inventory_quantity(quantity)
         if quantity <= 0:
             raise ValidationError("Movement quantity must be greater than zero.")
         if not reason or not reason.strip():
             raise ValidationError("Movement reason must be non-empty.")
         if (reference_type is None) != (reference_id is None):
             raise ValidationError("reference_type and reference_id must both be set or both None.")
+        on_hand_delta = normalize_inventory_quantity(on_hand_delta, field="on_hand_delta")
+        reserved_delta = normalize_inventory_quantity(reserved_delta, field="reserved_delta")
+        allocated_delta = normalize_inventory_quantity(allocated_delta, field="allocated_delta")
+        unavailable_delta = normalize_inventory_quantity(
+            unavailable_delta, field="unavailable_delta"
+        )
         if (
             on_hand_delta == 0
             and reserved_delta == 0
@@ -147,15 +162,21 @@ class InventoryService:
                         f"Non-consumable resource requires integer {name}, got {val}."
                     )
 
-        on_hand_before = resource.on_hand_qty
-        reserved_before = resource.reserved_qty
-        allocated_before = resource.allocated_qty
-        unavailable_before = resource.unavailable_qty
+        on_hand_before = normalize_inventory_quantity(resource.on_hand_qty, field="on_hand_qty")
+        reserved_before = normalize_inventory_quantity(resource.reserved_qty, field="reserved_qty")
+        allocated_before = normalize_inventory_quantity(
+            resource.allocated_qty, field="allocated_qty"
+        )
+        unavailable_before = normalize_inventory_quantity(
+            resource.unavailable_qty, field="unavailable_qty"
+        )
 
-        on_hand_after = on_hand_before + on_hand_delta
-        reserved_after = reserved_before + reserved_delta
-        allocated_after = allocated_before + allocated_delta
-        unavailable_after = unavailable_before + unavailable_delta
+        # Two bounded NUMERIC(14,3) values can sum to 15 significant digits.
+        arithmetic = Context(prec=15)
+        on_hand_after = arithmetic.add(on_hand_before, on_hand_delta)
+        reserved_after = arithmetic.add(reserved_before, reserved_delta)
+        allocated_after = arithmetic.add(allocated_before, allocated_delta)
+        unavailable_after = arithmetic.add(unavailable_before, unavailable_delta)
 
         if on_hand_after < 0:
             raise InsufficientStockError("Resulting on_hand_qty cannot be negative.")
@@ -165,7 +186,17 @@ class InventoryService:
             raise ConflictError("Resulting allocated_qty cannot be negative.")
         if unavailable_after < 0:
             raise ConflictError("Resulting unavailable_qty cannot be negative.")
-        if reserved_after + unavailable_after > on_hand_after:
+        for field, value in (
+            ("on_hand_qty", on_hand_after),
+            ("reserved_qty", reserved_after),
+            ("allocated_qty", allocated_after),
+            ("unavailable_qty", unavailable_after),
+        ):
+            try:
+                normalize_inventory_quantity(value, field=f"Resulting {field}")
+            except ValidationError as exc:
+                raise InventoryBalanceBoundsError(str(exc)) from exc
+        if arithmetic.add(reserved_after, unavailable_after) > on_hand_after:
             raise InsufficientStockError(
                 "Resulting reserved_qty + unavailable_qty exceeds on_hand_qty."
             )

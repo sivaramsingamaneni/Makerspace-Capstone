@@ -1,5 +1,6 @@
 """Centralized application settings loaded from environment variables."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -10,6 +11,16 @@ from sqlalchemy.engine import URL
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ENV_FILE = REPO_ROOT / ".env"
+
+
+def integration_home() -> Path:
+    return Path.home().resolve() / ".makerspace-v2-integration"
+
+
+def require_ordinary_target() -> None:
+    """Refuse explicit non-main process targets in ordinary entrypoints."""
+    if os.environ.get("APP_DB_TARGET", "main") != "main":
+        raise RuntimeError("Use an explicit guarded entrypoint for a non-main application target.")
 
 
 class Settings(BaseSettings):
@@ -205,7 +216,18 @@ class Settings(BaseSettings):
         return cleaned
 
 
-@lru_cache
 def get_settings() -> Settings:
-    """Return cached application settings."""
-    return Settings()
+    """Return cached ordinary settings only for an ordinary target."""
+    require_ordinary_target()
+    return _get_ordinary_settings()
+
+
+@lru_cache
+def _get_ordinary_settings() -> Settings:
+    settings = Settings()
+    reserved = integration_home().resolve()
+    for value in (settings.rag_storage_dir, settings.rag_index_dir):
+        path = Path(value).resolve()
+        if path.is_relative_to(reserved) or reserved.is_relative_to(path):
+            raise RuntimeError("Ordinary knowledge storage must not overlap the integration root.")
+    return settings

@@ -9,19 +9,25 @@ lifecycle workflows.
 
 import uuid
 from datetime import date
-from decimal import Decimal
+from decimal import Context, Decimal
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.bookings import MachineBooking
-from app.models.catalog import Resource, ResourceAsset
+from app.models.catalog import MAX_BOOKING_DURATION_MINUTES, Resource, ResourceAsset
 from app.models.inventory import InventoryMovement
 from app.models.maintenance import DamageReport, MaintenanceRecord
 from app.models.requests import ResourceAllocation
 from app.services.audit import record_audit_log
-from app.services.errors import ConflictError, NotFoundError, ValidationError
+from app.services.errors import (
+    ERR_DUPLICATE_IDENTIFIER,
+    ERR_LIFECYCLE_CONFLICT,
+    ConflictError,
+    NotFoundError,
+    ValidationError,
+)
 from app.services.guards import (
     BOOKABLE_USAGE_MODES,
     NON_OPERATIONAL_CONDITIONS,
@@ -30,6 +36,7 @@ from app.services.guards import (
     require_active_user,
 )
 from app.services.inventory import InventoryService, format_idempotency_key, lock_resources
+from app.services.inventory_numbers import normalize_inventory_quantity
 
 _UNSET: Any = object()
 
@@ -78,6 +85,12 @@ def _validate_bookability(
         )
     if max_booking_duration_minutes is not None and max_booking_duration_minutes <= 0:
         raise ValidationError("max_booking_duration_minutes must be greater than zero.")
+    if max_booking_duration_minutes is not None and (
+        max_booking_duration_minutes > MAX_BOOKING_DURATION_MINUTES
+    ):
+        raise ValidationError(
+            f"max_booking_duration_minutes cannot exceed {MAX_BOOKING_DURATION_MINUTES}."
+        )
 
 
 class AssetService:
@@ -116,14 +129,16 @@ class AssetService:
             )
 
         scoped_key = (
-            format_idempotency_key(f"stock_receipt:{actor_id.hex[:12]}", idempotency_key)
+            format_idempotency_key(
+                f"stock_receipt:asset_register:{actor_id.hex}", idempotency_key
+            )
             if idempotency_key is not None
             else None
         )
         if scoped_key is not None and len(scoped_key) > 100:
             scoped_key = None  # Durable idempotency_records stores full key up to 128 chars.
 
-        res = lock_resources(session, [resource_id])[resource_id]
+        res = lock_resources(session, [resource_id], refresh=True)[resource_id]
         require_active_resource(res)
         if res.resource_type not in SERIALIZED_RESOURCE_TYPES:
             raise ValidationError(
@@ -141,15 +156,27 @@ class AssetService:
             select(ResourceAsset.id).where(ResourceAsset.asset_tag == clean_tag)
         ).scalar_one_or_none()
         if dup_tag is not None:
-            raise ConflictError(f"Asset with asset_tag '{clean_tag}' already exists.")
+            raise ConflictError(
+                f"Asset with asset_tag '{clean_tag}' already exists.",
+                code=ERR_DUPLICATE_IDENTIFIER,
+            )
 
         if clean_serial is not None:
             dup_serial = session.execute(
                 select(ResourceAsset.id).where(ResourceAsset.serial_number == clean_serial)
             ).scalar_one_or_none()
             if dup_serial is not None:
-                raise ConflictError(f"Asset with serial_number '{clean_serial}' already exists.")
+                raise ConflictError(
+                    f"Asset with serial_number '{clean_serial}' already exists.",
+                    code=ERR_DUPLICATE_IDENTIFIER,
+                )
 
+        # The asset needs an ID before its ledger row can be built. Reject overflow
+        # on the locked resource before inserting the asset.
+        on_hand = normalize_inventory_quantity(res.on_hand_qty, field="on_hand_qty")
+        normalize_inventory_quantity(
+            Context(prec=15).add(on_hand, Decimal(1)), field="Resulting on_hand_qty"
+        )
         asset = ResourceAsset(
             resource_id=res.id,
             resource_type=res.resource_type,
@@ -218,25 +245,37 @@ class AssetService:
     ) -> ResourceAsset:
         """Update non-lifecycle metadata on a locked ``ResourceAsset`` (never changes status)."""
         require_active_user(session, actor_id, "Actor")
-        asset = lock_assets(session, [asset_id])[asset_id]
+        asset = lock_assets(session, [asset_id], refresh=True)[asset_id]
 
         if asset.status in TERMINAL_ASSET_STATUSES:
             raise ConflictError(
-                f"Asset '{asset.id}' in terminal status '{asset.status}' cannot be modified."
+                f"Asset '{asset.id}' in terminal status '{asset.status}' cannot be modified.",
+                code=ERR_LIFECYCLE_CONFLICT,
             )
 
         new_is_bookable = asset.is_bookable if is_bookable is None else is_bookable
         new_condition = asset.condition if condition is None else condition
         if condition is not None and condition not in VALID_CONDITIONS:
             raise ValidationError(f"Invalid condition: '{condition}'.")
+        if (
+            asset.condition in NON_OPERATIONAL_CONDITIONS
+            and new_condition not in NON_OPERATIONAL_CONDITIONS
+        ):
+            raise ConflictError(
+                f"Cannot restore an asset from '{asset.condition}' to '{new_condition}' "
+                "via metadata update. Use the authorized restoration workflow.",
+                code=ERR_LIFECYCLE_CONFLICT,
+            )
         if new_condition in NON_OPERATIONAL_CONDITIONS and asset.status == "available":
             raise ConflictError(
                 "Cannot mark an 'available' asset as damaged or unusable via metadata update; "
-                "use the damage or maintenance workflow."
+                "use the damage or maintenance workflow.",
+                code=ERR_LIFECYCLE_CONFLICT,
             )
         if new_condition in NON_OPERATIONAL_CONDITIONS and new_is_bookable:
             raise ConflictError(
-                f"Assets in condition '{new_condition}' cannot be marked bookable."
+                f"Assets in condition '{new_condition}' cannot be marked bookable.",
+                code=ERR_LIFECYCLE_CONFLICT,
             )
         new_max_dur = (
             asset.max_booking_duration_minutes
@@ -262,7 +301,10 @@ class AssetService:
                     )
                 ).scalar_one_or_none()
                 if dup is not None:
-                    raise ConflictError(f"Asset with asset_tag '{clean_tag}' already exists.")
+                    raise ConflictError(
+                        f"Asset with asset_tag '{clean_tag}' already exists.",
+                        code=ERR_DUPLICATE_IDENTIFIER,
+                    )
                 before["asset_tag"] = asset.asset_tag
                 asset.asset_tag = clean_tag
                 after["asset_tag"] = clean_tag
@@ -279,7 +321,8 @@ class AssetService:
                     ).scalar_one_or_none()
                     if dup is not None:
                         raise ConflictError(
-                            f"Asset with serial_number '{clean_serial}' already exists."
+                            f"Asset with serial_number '{clean_serial}' already exists.",
+                            code=ERR_DUPLICATE_IDENTIFIER,
                         )
                 before["serial_number"] = asset.serial_number
                 asset.serial_number = clean_serial
@@ -354,7 +397,7 @@ class AssetService:
         clean_reason = _clean_required(reason, "reason", 2000)
 
         scoped_key = (
-            format_idempotency_key(f"retirement_disposal:{actor_id.hex[:12]}", idempotency_key)
+            format_idempotency_key(f"retirement_disposal:{actor_id.hex}", idempotency_key)
             if idempotency_key is not None
             else None
         )
@@ -368,15 +411,21 @@ class AssetService:
         if owner_res_id is None:
             raise NotFoundError(f"Asset '{asset_id}' not found.")
 
-        res = lock_resources(session, [owner_res_id])[owner_res_id]
-        asset = lock_assets(session, [asset_id])[asset_id]
+        res = lock_resources(session, [owner_res_id], refresh=True, no_key_update=True)[
+            owner_res_id
+        ]
+        asset = lock_assets(session, [asset_id], refresh=True)[asset_id]
 
         if asset.status == "retired":
-            raise ConflictError(f"Asset '{asset.id}' is already retired.")
+            raise ConflictError(
+                f"Asset '{asset.id}' is already retired.",
+                code=ERR_LIFECYCLE_CONFLICT,
+            )
         if asset.status != "available":
             raise ConflictError(
                 f"Asset '{asset.id}' in status '{asset.status}' cannot be retired. "
-                "Only 'available' assets may be retired."
+                "Only 'available' assets may be retired.",
+                code=ERR_LIFECYCLE_CONFLICT,
             )
 
         active_alloc = session.execute(
@@ -387,7 +436,8 @@ class AssetService:
         ).scalar_one_or_none()
         if active_alloc is not None:
             raise ConflictError(
-                f"Asset '{asset.id}' cannot be retired while it has an active allocation."
+                f"Asset '{asset.id}' cannot be retired while it has an active allocation.",
+                code=ERR_LIFECYCLE_CONFLICT,
             )
 
         active_booking = session.execute(
@@ -398,7 +448,8 @@ class AssetService:
         ).scalar_one_or_none()
         if active_booking is not None:
             raise ConflictError(
-                f"Asset '{asset.id}' cannot be retired while it has an active or pending booking."
+                f"Asset '{asset.id}' cannot be retired while it has an active or pending booking.",
+                code=ERR_LIFECYCLE_CONFLICT,
             )
 
         active_maint = session.execute(
@@ -409,7 +460,9 @@ class AssetService:
         ).scalar_one_or_none()
         if active_maint is not None:
             raise ConflictError(
-                f"Asset '{asset.id}' cannot be retired while maintenance is planned or in progress."
+                f"Asset '{asset.id}' cannot be retired while maintenance is "
+                "planned or in progress.",
+                code=ERR_LIFECYCLE_CONFLICT,
             )
 
         open_damage = session.execute(
@@ -420,14 +473,12 @@ class AssetService:
         ).scalar_one_or_none()
         if open_damage is not None:
             raise ConflictError(
-                f"Asset '{asset.id}' cannot be retired while damage reports remain unresolved."
+                f"Asset '{asset.id}' cannot be retired while damage reports remain unresolved.",
+                code=ERR_LIFECYCLE_CONFLICT,
             )
 
         prev_status = asset.status
         prev_bookable = asset.is_bookable
-        asset.status = "retired"
-        asset.is_bookable = False
-        asset.max_booking_duration_minutes = None
 
         movement = InventoryService.apply_movement(
             session,
@@ -441,6 +492,9 @@ class AssetService:
             idempotency_key=scoped_key,
             locked_resource=res,
         )
+        asset.status = "retired"
+        asset.is_bookable = False
+        asset.max_booking_duration_minutes = None
         session.flush()
 
         record_audit_log(

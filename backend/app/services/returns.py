@@ -59,11 +59,12 @@ class ReturnService:
                     f"Return with idempotency key '{scoped_key}' already exists."
                 )
 
-        # Lock allocation first (prevents concurrent double/excessive returns — X2b / F3)
+        # Serialize returns without blocking the allocation FK check in damage
+        # intake that already holds the asset lock. Returns do not change allocation keys.
         allocation = session.execute(
             select(ResourceAllocation)
             .where(ResourceAllocation.id == allocation_id)
-            .with_for_update()
+            .with_for_update(key_share=asset_id is not None)
         ).scalar_one_or_none()
         if allocation is None:
             raise NotFoundError(f"Allocation '{allocation_id}' not found.")
@@ -107,7 +108,9 @@ class ReturnService:
                 f"Return quantity {returned_qty} exceeds remaining returnable quantity {remaining}."
             )
 
-        resource = lock_resources(session, [allocation.resource_id])[allocation.resource_id]
+        resource = lock_resources(
+            session, [allocation.resource_id], no_key_update=asset_id is not None
+        )[allocation.resource_id]
         asset: ResourceAsset | None = None
         if asset_id is not None:
             asset = session.execute(

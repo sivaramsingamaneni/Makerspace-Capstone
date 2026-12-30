@@ -8,6 +8,7 @@ Usage (manual execution only — never runs automatically at app startup):
 import argparse
 import sys
 
+from app.core.config import require_ordinary_target
 from app.core.database import get_session_factory
 from app.services.bootstrap import sync_admin_permissions
 from app.services.errors import NotFoundError, ValidationError
@@ -29,6 +30,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    try:
+        require_ordinary_target()
+    except RuntimeError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     if not args.role_name.strip():
         print("Error: --role-name must be non-empty.", file=sys.stderr)
         return 1

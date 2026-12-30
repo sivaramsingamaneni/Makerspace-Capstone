@@ -1,10 +1,13 @@
 """Read-only inventory balances and movement ledger endpoints (Phase 7.4.4)."""
 
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
+from functools import partial
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -18,7 +21,7 @@ from app.core.permissions import (
 )
 from app.models.catalog import Resource, ResourceAsset
 from app.models.identity import User
-from app.models.inventory import MOVEMENT_TYPES, InventoryMovement
+from app.models.inventory import MOVEMENT_TYPES, IdempotencyRecord, InventoryMovement
 from app.schemas.workflows import (
     AssetOperationResponse,
     CatalogCategoryListResponse,
@@ -37,6 +40,7 @@ from app.schemas.workflows import (
     InventoryMovementResponse,
     InventoryResourceListResponse,
     InventoryResourceResponse,
+    OperationOutcomeResponse,
     PhysicalCountPayload,
     PhysicalCountResponse,
     ReactivatePayload,
@@ -53,18 +57,25 @@ from app.services.assets import _UNSET as _ASSET_UNSET
 from app.services.assets import AssetService
 from app.services.categories import _UNSET, CategoryService
 from app.services.errors import (
+    ERR_DUPLICATE_IDENTIFIER,
+    ERR_VALIDATION_ERROR,
+    CodedHTTPException,
     ConflictError,
     DuplicateOperationError,
     InsufficientStockError,
+    InventoryBalanceBoundsError,
     NotFoundError,
     ValidationError,
 )
 from app.services.idempotency import (
     compute_request_hash,
     format_decimal_3,
+    get_operation_outcome,
     lookup_idempotency_record,
     normalize_idempotency_key,
     parse_revision,
+    reject_legacy_inventory_duplicate,
+    resolve_idempotency_key,
     store_idempotency_record,
 )
 from app.services.inventory import available_quantity
@@ -74,16 +85,50 @@ from app.services.resources import ResourceService, _clean_optional_ref
 router = APIRouter(prefix="/inventory", tags=["inventory"])
 
 
+_DUPLICATE_IDENTIFIER_CONSTRAINTS: frozenset[str] = frozenset(
+    {
+        "uq_resources_sku",
+        "uq_resource_assets_asset_tag",
+        "uq_resource_assets_serial_number",
+        "uq_categories_slug",
+    }
+)
+
+
+def _is_unique_violation(exc: IntegrityError) -> bool:
+    orig = getattr(exc, "orig", None)
+    if getattr(orig, "sqlstate", None) != "23505":
+        return False
+    diag = getattr(orig, "diag", None)
+    constraint = getattr(diag, "constraint_name", None)
+    return constraint in _DUPLICATE_IDENTIFIER_CONSTRAINTS
+
+
+def _integrity_http_error(exc: IntegrityError, detail: str) -> HTTPException:
+    if _is_unique_violation(exc):
+        return CodedHTTPException(
+            status.HTTP_409_CONFLICT,
+            detail=detail,
+            code=ERR_DUPLICATE_IDENTIFIER,
+        )
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+
 def _map_cat_err(db: Session, exc: Exception) -> HTTPException:
     db.rollback()
     if isinstance(exc, NotFoundError):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     if isinstance(exc, (ConflictError, InsufficientStockError, DuplicateOperationError)):
+        if exc.code is not None:
+            return CodedHTTPException(
+                status.HTTP_409_CONFLICT, detail=str(exc), code=exc.code
+            )
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     if isinstance(exc, ValidationError):
-        return HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        return CodedHTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
+            code=exc.code or ERR_VALIDATION_ERROR,
         )
     raise exc
 
@@ -326,10 +371,7 @@ def create_inventory_resource(
         raise _map_cat_err(db, exc) from exc
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Resource conflicts with an existing record.",
-        ) from exc
+        raise _integrity_http_error(exc, "Resource conflicts with an existing record.") from exc
     db.refresh(res)
     return _to_resource_resp(res)
 
@@ -369,6 +411,11 @@ def update_inventory_resource(
 ) -> InventoryResourceResponse:
     desc_val = payload.description if "description" in payload.model_fields_set else _RES_UNSET
     loc_val = payload.location if "location" in payload.model_fields_set else _RES_UNSET
+    threshold_val = (
+        payload.low_stock_threshold
+        if "low_stock_threshold" in payload.model_fields_set
+        else None
+    )
     try:
         res = ResourceService.update_resource(
             db,
@@ -380,7 +427,7 @@ def update_inventory_resource(
             description=desc_val,
             unit_of_measure=payload.unit_of_measure,
             location=loc_val,
-            low_stock_threshold=payload.low_stock_threshold,
+            low_stock_threshold=threshold_val,
             requires_approval=payload.requires_approval,
         )
         db.commit()
@@ -388,10 +435,7 @@ def update_inventory_resource(
         raise _map_cat_err(db, exc) from exc
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Resource conflicts with an existing record.",
-        ) from exc
+        raise _integrity_http_error(exc, "Resource conflicts with an existing record.") from exc
     db.refresh(res)
     return _to_resource_resp(res)
 
@@ -450,17 +494,57 @@ def deactivate_inventory_resource(
     return _to_resource_resp(res)
 
 
-def _replay_model(
-    model_cls: (
-        type[StockOperationResponse] | type[PhysicalCountResponse] | type[AssetOperationResponse]
+InventoryResult = StockOperationResponse | PhysicalCountResponse | AssetOperationResponse
+InventoryKeyHeader = Annotated[
+    list[str] | None,
+    Header(
+        alias="Idempotency-Key",
+        max_length=1,
+        description=(
+            "Supply one case-sensitive Idempotency-Key (1–128 characters) or the legacy "
+            "idempotency_key body field. At least one is required. If both are supplied, "
+            "they must match after trimming whitespace. Repeated headers and commas in "
+            "either transport are rejected."
+        ),
     ),
-    stored_body: dict,
-    response: Response,
-):
+]
+
+
+def _replay_model[T: InventoryResult](
+    model_cls: type[T], stored_body: dict, response: Response
+) -> T:
     response.status_code = status.HTTP_200_OK
     replayed_body = dict(stored_body)
     replayed_body["replayed"] = True
     return model_cls.model_validate(replayed_body)
+
+
+def _recover_inventory_retry[T: InventoryResult](
+    db: Session,
+    lookup: Callable[[], IdempotencyRecord | None],
+    model_cls: type[T],
+    response: Response,
+    exc: ConflictError | IntegrityError | InventoryBalanceBoundsError,
+    integrity_detail: str,
+) -> T:
+    # A concurrent winner may have committed while we waited for a row lock or unique key.
+    db.rollback()
+    try:
+        hit = lookup()
+    except ConflictError as mismatch:
+        raise _map_cat_err(db, mismatch) from mismatch
+    if hit is not None:
+        db.commit()
+        return _replay_model(model_cls, hit.response_body, response)
+    if isinstance(exc, IntegrityError):
+        raise _integrity_http_error(exc, integrity_detail) from exc
+    if isinstance(exc, InventoryBalanceBoundsError):
+        raise CodedHTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+            code=ERR_VALIDATION_ERROR,
+        ) from exc
+    raise _map_cat_err(db, exc) from exc
 
 
 @router.post(
@@ -473,13 +557,14 @@ def record_stock_receipt(
     resource_id: uuid.UUID,
     payload: StockReceiptPayload,
     response: Response,
+    key_headers: InventoryKeyHeader = None,
     _csrf: None = Depends(require_csrf),  # noqa: B008
     _reader: User = Depends(require_permission(PERM_INVENTORY_READ)),  # noqa: B008
     admin: User = Depends(require_permission(PERM_INVENTORY_MANAGE)),  # noqa: B008
     db: Session = Depends(get_db),  # noqa: B008
 ) -> StockOperationResponse:
     try:
-        idem_key = normalize_idempotency_key(payload.idempotency_key)
+        idem_key = resolve_idempotency_key(key_headers, payload.idempotency_key)
         expected_rev = (
             parse_revision(payload.expected_revision)
             if payload.expected_revision is not None
@@ -497,19 +582,27 @@ def record_stock_receipt(
                 "reference_id": str(payload.reference_id) if payload.reference_id else None,
             }
         )
-        if idem_key is not None:
-            hit = lookup_idempotency_record(
-                db,
-                actor_id=admin.id,
-                operation="stock_receipt",
-                idempotency_key=idem_key,
-                target_type="resource",
-                target_id=resource_id,
-                request_hash=req_hash,
-            )
-            if hit is not None:
-                db.commit()
-                return _replay_model(StockOperationResponse, hit.response_body, response)  # type: ignore[return-value]
+        lookup = partial(
+            lookup_idempotency_record,
+            db,
+            actor_id=admin.id,
+            operation="stock_receipt",
+            idempotency_key=idem_key,
+            target_type="resource",
+            target_id=resource_id,
+            request_hash=req_hash,
+        )
+        hit = lookup()
+        if hit is not None:
+            db.commit()
+            return _replay_model(StockOperationResponse, hit.response_body, response)
+        reject_legacy_inventory_duplicate(
+            db,
+            actor_id=admin.id,
+            operation="stock_receipt",
+            idempotency_key=idem_key,
+            target_id=resource_id,
+        )
 
         res, movement, replayed = ResourceService.record_stock_receipt(
             db,
@@ -522,80 +615,41 @@ def record_stock_receipt(
             reference_id=payload.reference_id,
             idempotency_key=idem_key,
         )
+        if replayed:
+            # A ledger match alone cannot reproduce the original resource snapshot.
+            raise DuplicateOperationError("Stock movement already recorded.")
         db.flush()
         db.refresh(res)
         db.refresh(movement)
         result = StockOperationResponse(
             resource=_to_resource_resp(res),
             movement=InventoryMovementResponse.model_validate(movement),
-            replayed=replayed,
+            replayed=False,
         )
-        if replayed:
-            response.status_code = status.HTTP_200_OK
-        elif idem_key is not None:
-            store_idempotency_record(
-                db,
-                actor_id=admin.id,
-                operation="stock_receipt",
-                idempotency_key=idem_key,
-                target_type="resource",
-                target_id=resource_id,
-                request_hash=req_hash,
-                response_status=status.HTTP_201_CREATED,
-                response_body=result.model_dump(mode="json"),
-            )
+        store_idempotency_record(
+            db,
+            actor_id=admin.id,
+            operation="stock_receipt",
+            idempotency_key=idem_key,
+            target_type="resource",
+            target_id=resource_id,
+            request_hash=req_hash,
+            response_status=status.HTTP_201_CREATED,
+            response_body=result.model_dump(mode="json"),
+        )
         db.commit()
         return result
-    except (
-        ConflictError,
-        DuplicateOperationError,
-    ) as exc:
-        db.rollback()
-        if payload.idempotency_key is not None:
-            try:
-                hit = lookup_idempotency_record(
-                    db,
-                    actor_id=admin.id,
-                    operation="stock_receipt",
-                    idempotency_key=idem_key or "",
-                    target_type="resource",
-                    target_id=resource_id,
-                    request_hash=req_hash,
-                )
-                if hit is not None:
-                    db.commit()
-                    return _replay_model(StockOperationResponse, hit.response_body, response)  # type: ignore[return-value]
-            except (NotFoundError, ConflictError, ValidationError) as inner_exc:
-                raise _map_cat_err(db, inner_exc) from inner_exc
+    except (ConflictError, IntegrityError, InventoryBalanceBoundsError) as exc:
+        return _recover_inventory_retry(
+            db,
+            lookup,
+            StockOperationResponse,
+            response,
+            exc,
+            "Stock receipt conflicts with an existing record.",
+        )
+    except (NotFoundError, ValidationError) as exc:
         raise _map_cat_err(db, exc) from exc
-    except (
-        NotFoundError,
-        InsufficientStockError,
-        ValidationError,
-    ) as exc:
-        raise _map_cat_err(db, exc) from exc
-    except IntegrityError as exc:
-        db.rollback()
-        if payload.idempotency_key is not None:
-            try:
-                hit = lookup_idempotency_record(
-                    db,
-                    actor_id=admin.id,
-                    operation="stock_receipt",
-                    idempotency_key=idem_key or "",
-                    target_type="resource",
-                    target_id=resource_id,
-                    request_hash=req_hash,
-                )
-                if hit is not None:
-                    db.commit()
-                    return _replay_model(StockOperationResponse, hit.response_body, response)  # type: ignore[return-value]
-            except (NotFoundError, ConflictError, ValidationError) as inner_exc:
-                raise _map_cat_err(db, inner_exc) from inner_exc
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Stock receipt conflicts with an existing record.",
-        ) from exc
 
 
 @router.post(
@@ -608,13 +662,14 @@ def record_stock_adjustment(
     resource_id: uuid.UUID,
     payload: StockAdjustmentPayload,
     response: Response,
+    key_headers: InventoryKeyHeader = None,
     _csrf: None = Depends(require_csrf),  # noqa: B008
     _reader: User = Depends(require_permission(PERM_INVENTORY_READ)),  # noqa: B008
     admin: User = Depends(require_permission(PERM_INVENTORY_MANAGE)),  # noqa: B008
     db: Session = Depends(get_db),  # noqa: B008
 ) -> StockOperationResponse:
     try:
-        idem_key = normalize_idempotency_key(payload.idempotency_key)
+        idem_key = resolve_idempotency_key(key_headers, payload.idempotency_key)
         expected_rev = (
             parse_revision(payload.expected_revision)
             if payload.expected_revision is not None
@@ -633,19 +688,27 @@ def record_stock_adjustment(
                 "reference_id": str(payload.reference_id) if payload.reference_id else None,
             }
         )
-        if idem_key is not None:
-            hit = lookup_idempotency_record(
-                db,
-                actor_id=admin.id,
-                operation="stock_adjustment",
-                idempotency_key=idem_key,
-                target_type="resource",
-                target_id=resource_id,
-                request_hash=req_hash,
-            )
-            if hit is not None:
-                db.commit()
-                return _replay_model(StockOperationResponse, hit.response_body, response)  # type: ignore[return-value]
+        lookup = partial(
+            lookup_idempotency_record,
+            db,
+            actor_id=admin.id,
+            operation="stock_adjustment",
+            idempotency_key=idem_key,
+            target_type="resource",
+            target_id=resource_id,
+            request_hash=req_hash,
+        )
+        hit = lookup()
+        if hit is not None:
+            db.commit()
+            return _replay_model(StockOperationResponse, hit.response_body, response)
+        reject_legacy_inventory_duplicate(
+            db,
+            actor_id=admin.id,
+            operation="stock_adjustment",
+            idempotency_key=idem_key,
+            target_id=resource_id,
+        )
 
         res, movement, replayed = ResourceService.record_stock_adjustment(
             db,
@@ -659,80 +722,41 @@ def record_stock_adjustment(
             reference_id=payload.reference_id,
             idempotency_key=idem_key,
         )
+        if replayed:
+            # A ledger match alone cannot reproduce the original resource snapshot.
+            raise DuplicateOperationError("Stock movement already recorded.")
         db.flush()
         db.refresh(res)
         db.refresh(movement)
         result = StockOperationResponse(
             resource=_to_resource_resp(res),
             movement=InventoryMovementResponse.model_validate(movement),
-            replayed=replayed,
+            replayed=False,
         )
-        if replayed:
-            response.status_code = status.HTTP_200_OK
-        elif idem_key is not None:
-            store_idempotency_record(
-                db,
-                actor_id=admin.id,
-                operation="stock_adjustment",
-                idempotency_key=idem_key,
-                target_type="resource",
-                target_id=resource_id,
-                request_hash=req_hash,
-                response_status=status.HTTP_201_CREATED,
-                response_body=result.model_dump(mode="json"),
-            )
+        store_idempotency_record(
+            db,
+            actor_id=admin.id,
+            operation="stock_adjustment",
+            idempotency_key=idem_key,
+            target_type="resource",
+            target_id=resource_id,
+            request_hash=req_hash,
+            response_status=status.HTTP_201_CREATED,
+            response_body=result.model_dump(mode="json"),
+        )
         db.commit()
         return result
-    except (
-        ConflictError,
-        DuplicateOperationError,
-    ) as exc:
-        db.rollback()
-        if payload.idempotency_key is not None:
-            try:
-                hit = lookup_idempotency_record(
-                    db,
-                    actor_id=admin.id,
-                    operation="stock_adjustment",
-                    idempotency_key=idem_key or "",
-                    target_type="resource",
-                    target_id=resource_id,
-                    request_hash=req_hash,
-                )
-                if hit is not None:
-                    db.commit()
-                    return _replay_model(StockOperationResponse, hit.response_body, response)  # type: ignore[return-value]
-            except (NotFoundError, ConflictError, ValidationError) as inner_exc:
-                raise _map_cat_err(db, inner_exc) from inner_exc
+    except (ConflictError, IntegrityError, InventoryBalanceBoundsError) as exc:
+        return _recover_inventory_retry(
+            db,
+            lookup,
+            StockOperationResponse,
+            response,
+            exc,
+            "Stock adjustment conflicts with an existing record.",
+        )
+    except (NotFoundError, ValidationError) as exc:
         raise _map_cat_err(db, exc) from exc
-    except (
-        NotFoundError,
-        InsufficientStockError,
-        ValidationError,
-    ) as exc:
-        raise _map_cat_err(db, exc) from exc
-    except IntegrityError as exc:
-        db.rollback()
-        if payload.idempotency_key is not None:
-            try:
-                hit = lookup_idempotency_record(
-                    db,
-                    actor_id=admin.id,
-                    operation="stock_adjustment",
-                    idempotency_key=idem_key or "",
-                    target_type="resource",
-                    target_id=resource_id,
-                    request_hash=req_hash,
-                )
-                if hit is not None:
-                    db.commit()
-                    return _replay_model(StockOperationResponse, hit.response_body, response)  # type: ignore[return-value]
-            except (NotFoundError, ConflictError, ValidationError) as inner_exc:
-                raise _map_cat_err(db, inner_exc) from inner_exc
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Stock adjustment conflicts with an existing record.",
-        ) from exc
 
 
 @router.post(
@@ -745,36 +769,53 @@ def record_physical_count(
     resource_id: uuid.UUID,
     payload: PhysicalCountPayload,
     response: Response,
+    key_headers: InventoryKeyHeader = None,
     _csrf: None = Depends(require_csrf),  # noqa: B008
     _reader: User = Depends(require_permission(PERM_INVENTORY_READ)),  # noqa: B008
     admin: User = Depends(require_permission(PERM_INVENTORY_MANAGE)),  # noqa: B008
     db: Session = Depends(get_db),  # noqa: B008
 ) -> PhysicalCountResponse:
     try:
-        idem_key = normalize_idempotency_key(payload.idempotency_key)
+        idem_key = resolve_idempotency_key(key_headers, payload.idempotency_key)
         expected_rev = parse_revision(payload.expected_revision)
-        norm_counted_str = format_decimal_3(payload.counted_quantity, field="counted_quantity")
-        req_hash = compute_request_hash(
-            {
-                "resource_id": str(resource_id),
-                "counted_quantity": norm_counted_str,
-                "expected_revision": str(expected_rev),
-                "reason": payload.reason.strip(),
-            }
-        )
-        if idem_key is not None:
-            hit = lookup_idempotency_record(
-                db,
-                actor_id=admin.id,
-                operation="physical_count",
-                idempotency_key=idem_key,
-                target_type="resource",
-                target_id=resource_id,
-                request_hash=req_hash,
+        canonical_payload = {
+            "resource_id": str(resource_id),
+            "counted_quantity": format_decimal_3(
+                payload.counted_quantity, field="counted_quantity"
+            ),
+            "expected_revision": str(expected_rev),
+            "reason": payload.reason.strip(),
+        }
+        legacy_zero_request_hash = None
+        if payload.counted_quantity.is_zero():
+            # Before zero was canonicalized, an exact signed zero produced this hash.
+            legacy_zero_request_hash = compute_request_hash(
+                {**canonical_payload, "counted_quantity": "-0.000"}
             )
-            if hit is not None:
-                db.commit()
-                return _replay_model(PhysicalCountResponse, hit.response_body, response)  # type: ignore[return-value]
+            canonical_payload["counted_quantity"] = "0.000"
+        req_hash = compute_request_hash(canonical_payload)
+        lookup = partial(
+            lookup_idempotency_record,
+            db,
+            actor_id=admin.id,
+            operation="physical_count",
+            idempotency_key=idem_key,
+            target_type="resource",
+            target_id=resource_id,
+            request_hash=req_hash,
+            legacy_zero_request_hash=legacy_zero_request_hash,
+        )
+        hit = lookup()
+        if hit is not None:
+            db.commit()
+            return _replay_model(PhysicalCountResponse, hit.response_body, response)
+        reject_legacy_inventory_duplicate(
+            db,
+            actor_id=admin.id,
+            operation="physical_count",
+            idempotency_key=idem_key,
+            target_id=resource_id,
+        )
 
         res, movement, no_change = ResourceService.record_physical_count(
             db,
@@ -799,70 +840,30 @@ def record_physical_count(
             no_change=no_change,
             replayed=False,
         )
-        if idem_key is not None:
-            store_idempotency_record(
-                db,
-                actor_id=admin.id,
-                operation="physical_count",
-                idempotency_key=idem_key,
-                target_type="resource",
-                target_id=resource_id,
-                request_hash=req_hash,
-                response_status=http_status,
-                response_body=result.model_dump(mode="json"),
-            )
+        store_idempotency_record(
+            db,
+            actor_id=admin.id,
+            operation="physical_count",
+            idempotency_key=idem_key,
+            target_type="resource",
+            target_id=resource_id,
+            request_hash=req_hash,
+            response_status=http_status,
+            response_body=result.model_dump(mode="json"),
+        )
         db.commit()
         return result
-    except (
-        ConflictError,
-        DuplicateOperationError,
-    ) as exc:
-        db.rollback()
-        if payload.idempotency_key is not None:
-            try:
-                hit = lookup_idempotency_record(
-                    db,
-                    actor_id=admin.id,
-                    operation="physical_count",
-                    idempotency_key=idem_key or "",
-                    target_type="resource",
-                    target_id=resource_id,
-                    request_hash=req_hash,
-                )
-                if hit is not None:
-                    db.commit()
-                    return _replay_model(PhysicalCountResponse, hit.response_body, response)  # type: ignore[return-value]
-            except (NotFoundError, ConflictError, ValidationError) as inner_exc:
-                raise _map_cat_err(db, inner_exc) from inner_exc
+    except (ConflictError, IntegrityError) as exc:
+        return _recover_inventory_retry(
+            db,
+            lookup,
+            PhysicalCountResponse,
+            response,
+            exc,
+            "Physical count conflicts with an existing record.",
+        )
+    except (NotFoundError, ValidationError) as exc:
         raise _map_cat_err(db, exc) from exc
-    except (
-        NotFoundError,
-        InsufficientStockError,
-        ValidationError,
-    ) as exc:
-        raise _map_cat_err(db, exc) from exc
-    except IntegrityError as exc:
-        db.rollback()
-        if payload.idempotency_key is not None:
-            try:
-                hit = lookup_idempotency_record(
-                    db,
-                    actor_id=admin.id,
-                    operation="physical_count",
-                    idempotency_key=idem_key or "",
-                    target_type="resource",
-                    target_id=resource_id,
-                    request_hash=req_hash,
-                )
-                if hit is not None:
-                    db.commit()
-                    return _replay_model(PhysicalCountResponse, hit.response_body, response)  # type: ignore[return-value]
-            except (NotFoundError, ConflictError, ValidationError) as inner_exc:
-                raise _map_cat_err(db, inner_exc) from inner_exc
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Physical count conflicts with an existing record.",
-        ) from exc
 
 
 def _escape_like(value: str) -> str:
@@ -895,37 +896,42 @@ def list_inventory_movements(
     db: Session = Depends(get_db),  # noqa: B008
 ) -> InventoryMovementListResponse:
     if from_time is not None and not _is_tz_aware(from_time):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        raise CodedHTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="from_time must be timezone-aware.",
+            code=ERR_VALIDATION_ERROR,
         )
     if to_time is not None and not _is_tz_aware(to_time):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        raise CodedHTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="to_time must be timezone-aware.",
+            code=ERR_VALIDATION_ERROR,
         )
     if from_time is not None and to_time is not None and from_time > to_time:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        raise CodedHTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="from_time cannot be later than to_time.",
+            code=ERR_VALIDATION_ERROR,
         )
 
     clean_ref_type = (
         reference_type.strip() if reference_type is not None and reference_type.strip() else None
     )
     if (clean_ref_type is None) != (reference_id is None):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        raise CodedHTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="reference_type and reference_id must both be provided or both omitted.",
+            code=ERR_VALIDATION_ERROR,
         )
 
     clean_movement_type = (
         movement_type.strip() if movement_type is not None and movement_type.strip() else None
     )
     if clean_movement_type is not None and clean_movement_type not in MOVEMENT_TYPES:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        raise CodedHTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Invalid movement_type: '{clean_movement_type}'.",
+            code=ERR_VALIDATION_ERROR,
         )
 
     stmt = (
@@ -1031,17 +1037,19 @@ def _query_assets(
     sort_order: str = "asc",
 ) -> InventoryAssetListResponse:
     if sort_by not in _ASSET_SORT_FIELDS:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        raise CodedHTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
                 f"Unsupported sort_by field '{sort_by}'. "
                 f"Allowed: {', '.join(sorted(_ASSET_SORT_FIELDS))}."
             ),
+            code=ERR_VALIDATION_ERROR,
         )
     if sort_order not in ("asc", "desc"):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        raise CodedHTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="sort_order must be 'asc' or 'desc'.",
+            code=ERR_VALIDATION_ERROR,
         )
 
     stmt = (
@@ -1232,13 +1240,14 @@ def register_resource_asset(
     resource_id: uuid.UUID,
     payload: CreateAssetPayload,
     response: Response,
+    key_headers: InventoryKeyHeader = None,
     _csrf: None = Depends(require_csrf),  # noqa: B008
     _reader: User = Depends(require_permission(PERM_INVENTORY_READ)),  # noqa: B008
     admin: User = Depends(require_permission(PERM_INVENTORY_MANAGE)),  # noqa: B008
     db: Session = Depends(get_db),  # noqa: B008
 ) -> AssetOperationResponse:
     try:
-        idem_key = normalize_idempotency_key(payload.idempotency_key)
+        idem_key = resolve_idempotency_key(key_headers, payload.idempotency_key)
         req_hash = compute_request_hash(
             {
                 "resource_id": str(resource_id),
@@ -1263,19 +1272,27 @@ def register_resource_asset(
                 "reason": payload.reason.strip(),
             }
         )
-        if idem_key is not None:
-            hit = lookup_idempotency_record(
-                db,
-                actor_id=admin.id,
-                operation="asset_register",
-                idempotency_key=idem_key,
-                target_type="resource",
-                target_id=resource_id,
-                request_hash=req_hash,
-            )
-            if hit is not None:
-                db.commit()
-                return _replay_model(AssetOperationResponse, hit.response_body, response)  # type: ignore[return-value]
+        lookup = partial(
+            lookup_idempotency_record,
+            db,
+            actor_id=admin.id,
+            operation="asset_register",
+            idempotency_key=idem_key,
+            target_type="resource",
+            target_id=resource_id,
+            request_hash=req_hash,
+        )
+        hit = lookup()
+        if hit is not None:
+            db.commit()
+            return _replay_model(AssetOperationResponse, hit.response_body, response)
+        reject_legacy_inventory_duplicate(
+            db,
+            actor_id=admin.id,
+            operation="asset_register",
+            idempotency_key=idem_key,
+            target_id=resource_id,
+        )
 
         asset, res, movement = AssetService.register_asset(
             db,
@@ -1302,70 +1319,30 @@ def register_resource_asset(
             movement=InventoryMovementResponse.model_validate(movement),
             replayed=False,
         )
-        if idem_key is not None:
-            store_idempotency_record(
-                db,
-                actor_id=admin.id,
-                operation="asset_register",
-                idempotency_key=idem_key,
-                target_type="resource",
-                target_id=resource_id,
-                request_hash=req_hash,
-                response_status=status.HTTP_201_CREATED,
-                response_body=result.model_dump(mode="json"),
-            )
+        store_idempotency_record(
+            db,
+            actor_id=admin.id,
+            operation="asset_register",
+            idempotency_key=idem_key,
+            target_type="resource",
+            target_id=resource_id,
+            request_hash=req_hash,
+            response_status=status.HTTP_201_CREATED,
+            response_body=result.model_dump(mode="json"),
+        )
         db.commit()
         return result
-    except (
-        ConflictError,
-        DuplicateOperationError,
-    ) as exc:
-        db.rollback()
-        if payload.idempotency_key is not None:
-            try:
-                hit = lookup_idempotency_record(
-                    db,
-                    actor_id=admin.id,
-                    operation="asset_register",
-                    idempotency_key=idem_key or "",
-                    target_type="resource",
-                    target_id=resource_id,
-                    request_hash=req_hash,
-                )
-                if hit is not None:
-                    db.commit()
-                    return _replay_model(AssetOperationResponse, hit.response_body, response)  # type: ignore[return-value]
-            except (NotFoundError, ConflictError, ValidationError) as inner_exc:
-                raise _map_cat_err(db, inner_exc) from inner_exc
+    except (ConflictError, IntegrityError) as exc:
+        return _recover_inventory_retry(
+            db,
+            lookup,
+            AssetOperationResponse,
+            response,
+            exc,
+            "Asset conflicts with an existing record.",
+        )
+    except (NotFoundError, ValidationError) as exc:
         raise _map_cat_err(db, exc) from exc
-    except (
-        NotFoundError,
-        InsufficientStockError,
-        ValidationError,
-    ) as exc:
-        raise _map_cat_err(db, exc) from exc
-    except IntegrityError as exc:
-        db.rollback()
-        if payload.idempotency_key is not None:
-            try:
-                hit = lookup_idempotency_record(
-                    db,
-                    actor_id=admin.id,
-                    operation="asset_register",
-                    idempotency_key=idem_key or "",
-                    target_type="resource",
-                    target_id=resource_id,
-                    request_hash=req_hash,
-                )
-                if hit is not None:
-                    db.commit()
-                    return _replay_model(AssetOperationResponse, hit.response_body, response)  # type: ignore[return-value]
-            except (NotFoundError, ConflictError, ValidationError) as inner_exc:
-                raise _map_cat_err(db, inner_exc) from inner_exc
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Asset conflicts with an existing record.",
-        ) from exc
 
 
 @router.patch(
@@ -1406,10 +1383,7 @@ def update_asset_metadata(
         raise _map_cat_err(db, exc) from exc
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Asset conflicts with an existing record.",
-        ) from exc
+        raise _integrity_http_error(exc, "Asset conflicts with an existing record.") from exc
     db.refresh(asset)
     return InventoryAssetResponse.model_validate(asset)
 
@@ -1424,32 +1398,41 @@ def retire_asset(
     asset_id: uuid.UUID,
     payload: RetireAssetPayload,
     response: Response,
+    key_headers: InventoryKeyHeader = None,
     _csrf: None = Depends(require_csrf),  # noqa: B008
     _reader: User = Depends(require_permission(PERM_INVENTORY_READ)),  # noqa: B008
     admin: User = Depends(require_permission(PERM_INVENTORY_MANAGE)),  # noqa: B008
     db: Session = Depends(get_db),  # noqa: B008
 ) -> AssetOperationResponse:
     try:
-        idem_key = normalize_idempotency_key(payload.idempotency_key)
+        idem_key = resolve_idempotency_key(key_headers, payload.idempotency_key)
         req_hash = compute_request_hash(
             {
                 "asset_id": str(asset_id),
                 "reason": payload.reason.strip(),
             }
         )
-        if idem_key is not None:
-            hit = lookup_idempotency_record(
-                db,
-                actor_id=admin.id,
-                operation="asset_retire",
-                idempotency_key=idem_key,
-                target_type="resource_asset",
-                target_id=asset_id,
-                request_hash=req_hash,
-            )
-            if hit is not None:
-                db.commit()
-                return _replay_model(AssetOperationResponse, hit.response_body, response)  # type: ignore[return-value]
+        lookup = partial(
+            lookup_idempotency_record,
+            db,
+            actor_id=admin.id,
+            operation="asset_retire",
+            idempotency_key=idem_key,
+            target_type="resource_asset",
+            target_id=asset_id,
+            request_hash=req_hash,
+        )
+        hit = lookup()
+        if hit is not None:
+            db.commit()
+            return _replay_model(AssetOperationResponse, hit.response_body, response)
+        reject_legacy_inventory_duplicate(
+            db,
+            actor_id=admin.id,
+            operation="asset_retire",
+            idempotency_key=idem_key,
+            target_id=asset_id,
+        )
 
         asset, res, movement = AssetService.retire_asset(
             db,
@@ -1468,70 +1451,66 @@ def retire_asset(
             movement=InventoryMovementResponse.model_validate(movement),
             replayed=False,
         )
-        if idem_key is not None:
-            store_idempotency_record(
-                db,
-                actor_id=admin.id,
-                operation="asset_retire",
-                idempotency_key=idem_key,
-                target_type="resource_asset",
-                target_id=asset_id,
-                request_hash=req_hash,
-                response_status=status.HTTP_200_OK,
-                response_body=result.model_dump(mode="json"),
-            )
+        store_idempotency_record(
+            db,
+            actor_id=admin.id,
+            operation="asset_retire",
+            idempotency_key=idem_key,
+            target_type="resource_asset",
+            target_id=asset_id,
+            request_hash=req_hash,
+            response_status=status.HTTP_200_OK,
+            response_body=result.model_dump(mode="json"),
+        )
         db.commit()
         return result
-    except (
-        ConflictError,
-        DuplicateOperationError,
-    ) as exc:
-        db.rollback()
-        if payload.idempotency_key is not None:
-            try:
-                hit = lookup_idempotency_record(
-                    db,
-                    actor_id=admin.id,
-                    operation="asset_retire",
-                    idempotency_key=idem_key or "",
-                    target_type="resource_asset",
-                    target_id=asset_id,
-                    request_hash=req_hash,
-                )
-                if hit is not None:
-                    db.commit()
-                    return _replay_model(AssetOperationResponse, hit.response_body, response)  # type: ignore[return-value]
-            except (NotFoundError, ConflictError, ValidationError) as inner_exc:
-                raise _map_cat_err(db, inner_exc) from inner_exc
+    except (ConflictError, IntegrityError) as exc:
+        return _recover_inventory_retry(
+            db,
+            lookup,
+            AssetOperationResponse,
+            response,
+            exc,
+            "Asset retirement conflicts with an existing record.",
+        )
+    except (NotFoundError, ValidationError) as exc:
         raise _map_cat_err(db, exc) from exc
-    except (
-        NotFoundError,
-        InsufficientStockError,
-        ValidationError,
-    ) as exc:
-        raise _map_cat_err(db, exc) from exc
-    except IntegrityError as exc:
-        db.rollback()
-        if payload.idempotency_key is not None:
-            try:
-                hit = lookup_idempotency_record(
-                    db,
-                    actor_id=admin.id,
-                    operation="asset_retire",
-                    idempotency_key=idem_key or "",
-                    target_type="resource_asset",
-                    target_id=asset_id,
-                    request_hash=req_hash,
-                )
-                if hit is not None:
-                    db.commit()
-                    return _replay_model(AssetOperationResponse, hit.response_body, response)  # type: ignore[return-value]
-            except (NotFoundError, ConflictError, ValidationError) as inner_exc:
-                raise _map_cat_err(db, inner_exc) from inner_exc
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Asset retirement conflicts with an existing record.",
-        ) from exc
+
+
+@router.get(
+    "/operations/{operation}/outcome",
+    response_model=OperationOutcomeResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Read-only W11 operation outcome recovery lookup (inventory.read + inventory.manage)",
+)
+def get_inventory_operation_outcome(
+    operation: str,
+    response: Response,
+    target_id: uuid.UUID = Query(...),  # noqa: B008
+    key_headers: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
+    _reader: User = Depends(require_permission(PERM_INVENTORY_READ)),  # noqa: B008
+    admin: User = Depends(require_permission(PERM_INVENTORY_MANAGE)),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> OperationOutcomeResponse:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        if not key_headers or len(key_headers) != 1:
+            raise ValidationError("Supply exactly one Idempotency-Key header value.")
+        idem_key = normalize_idempotency_key(key_headers[0])
+        if idem_key is None:
+            raise ValidationError("Idempotency-Key header is required.")
+        result = get_operation_outcome(
+            db,
+            actor_id=admin.id,
+            operation=operation,
+            idempotency_key=idem_key,
+            target_id=target_id,
+        )
+        return OperationOutcomeResponse.model_validate(result)
+    except (ConflictError, ValidationError) as exc:
+        mapped = _map_cat_err(db, exc)
+        mapped.headers = {"Cache-Control": "no-store"}
+        raise mapped from exc
 
 
 @router.get(
@@ -1614,10 +1593,7 @@ def create_category(
         raise _map_cat_err(db, exc) from exc
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Category conflicts with an existing record.",
-        ) from exc
+        raise _integrity_http_error(exc, "Category conflicts with an existing record.") from exc
     db.refresh(category)
     return CategoryResponse.model_validate(category)
 
@@ -1651,10 +1627,7 @@ def update_category(
         raise _map_cat_err(db, exc) from exc
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Category conflicts with an existing record.",
-        ) from exc
+        raise _integrity_http_error(exc, "Category conflicts with an existing record.") from exc
     db.refresh(category)
     return CategoryResponse.model_validate(category)
 

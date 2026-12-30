@@ -61,13 +61,13 @@ def get_dashboard_summary(
         ).where(Resource.is_active.is_(True))
     ).one()
 
+    avail_expr = Resource.on_hand_qty - Resource.reserved_qty - Resource.unavailable_qty
     low_stock_count = int(
         db.execute(
             select(func.count(Resource.id)).where(
                 Resource.is_active.is_(True),
-                Resource.low_stock_threshold.is_not(None),
-                (Resource.on_hand_qty - Resource.reserved_qty - Resource.unavailable_qty)
-                <= Resource.low_stock_threshold,
+                avail_expr > 0,
+                avail_expr <= Resource.low_stock_threshold,
             )
         ).scalar_one()
     )
@@ -76,7 +76,7 @@ def get_dashboard_summary(
         db.execute(
             select(func.count(Resource.id)).where(
                 Resource.is_active.is_(True),
-                (Resource.on_hand_qty - Resource.reserved_qty - Resource.unavailable_qty) <= 0,
+                avail_expr <= 0,
             )
         ).scalar_one()
     )
@@ -177,7 +177,7 @@ def get_low_stock_report(
                 reserved_qty=r.reserved_qty,
                 unavailable_qty=r.unavailable_qty,
                 available_qty=r.on_hand_qty - r.reserved_qty - r.unavailable_qty,
-                low_stock_threshold=r.low_stock_threshold,  # type: ignore[arg-type]
+                low_stock_threshold=r.low_stock_threshold,
             )
             for r in rows
         ],

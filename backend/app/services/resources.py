@@ -6,7 +6,7 @@ Metadata-only management: never mutates stock balances (``on_hand_qty``,
 """
 
 import uuid
-from decimal import Decimal
+from decimal import Context, Decimal
 from typing import Any
 
 from sqlalchemy import and_, func, or_, select
@@ -15,15 +15,22 @@ from sqlalchemy.orm import Session
 from app.models.catalog import RESOURCE_TYPES, USAGE_MODES, Category, Resource
 from app.models.inventory import InventoryMovement
 from app.services.audit import record_audit_log
+from app.services.category_lock import assert_active_category_ancestors, lock_category_hierarchy
 from app.services.errors import (
+    ERR_DUPLICATE_IDENTIFIER,
+    ERR_IDEMPOTENCY_KEY_REUSED,
+    ERR_INACTIVE_RESOURCE,
+    ERR_LIFECYCLE_CONFLICT,
+    ERR_STALE_INVENTORY_REVISION,
+    ERR_UNIT_IMMUTABLE,
     ConflictError,
     DuplicateOperationError,
     NotFoundError,
     ValidationError,
 )
 from app.services.guards import require_active_user
-from app.services.idempotency import normalize_decimal_3
 from app.services.inventory import InventoryService, format_idempotency_key, lock_resources
+from app.services.inventory_numbers import normalize_inventory_quantity
 
 _UNSET: Any = object()
 
@@ -65,7 +72,10 @@ def _resolve_idempotency_replay(
         select(InventoryMovement).where(InventoryMovement.idempotency_key == scoped_key)
     ).scalar_one_or_none()
     if existing is None:
-        raise ConflictError(f"Idempotency key '{scoped_key}' is already in use.")
+        raise ConflictError(
+            f"Idempotency key '{scoped_key}' is already in use.",
+            code=ERR_IDEMPOTENCY_KEY_REUSED,
+        )
 
     existing_delta = existing.on_hand_after - existing.on_hand_before
     matches = (
@@ -79,7 +89,8 @@ def _resolve_idempotency_replay(
     )
     if not matches:
         raise ConflictError(
-            f"Idempotency key '{scoped_key}' was already used for a different stock operation."
+            f"Idempotency key '{scoped_key}' was already used for a different stock operation.",
+            code=ERR_IDEMPOTENCY_KEY_REUSED,
         )
 
     resource = session.execute(
@@ -105,7 +116,20 @@ def _normalize_required(raw: str, field: str, max_len: int) -> str:
     return cleaned
 
 
+def _stock_status_condition(status_value: str, avail_expr):
+    """Return mutually exclusive stock-status SQL predicate (W16).
+
+    ``low_stock_threshold`` is non-null (>= 0) on ``resources``.
+    """
+    if status_value == "out_of_stock":
+        return avail_expr == 0
+    if status_value == "low_stock":
+        return and_(avail_expr > 0, avail_expr <= Resource.low_stock_threshold)
+    return avail_expr > Resource.low_stock_threshold
+
+
 def _validate_threshold(resource_type: str, threshold: Decimal) -> Decimal:
+    threshold = normalize_inventory_quantity(threshold, field="low_stock_threshold")
     if threshold < 0:
         raise ValidationError("low_stock_threshold cannot be negative.")
     if resource_type != "consumable" and not _is_integer_decimal(threshold):
@@ -113,6 +137,13 @@ def _validate_threshold(resource_type: str, threshold: Decimal) -> Decimal:
             "Non-consumable resources require an integer low_stock_threshold."
         )
     return threshold
+
+
+def _require_aggregate_consumable(resource: Resource) -> None:
+    if resource.resource_type != "consumable":
+        raise ValidationError(
+            "Aggregate inventory operations are only allowed for consumable resources."
+        )
 
 
 class ResourceService:
@@ -175,11 +206,11 @@ class ResourceService:
             stmt = stmt.where(Resource.category_id == category_id)
             count_stmt = count_stmt.where(Resource.category_id == category_id)
         if low_stock_only:
-            low_cond = avail_expr <= Resource.low_stock_threshold
+            low_cond = _stock_status_condition("low_stock", avail_expr)
             stmt = stmt.where(low_cond)
             count_stmt = count_stmt.where(low_cond)
         if out_of_stock_only:
-            oos_cond = avail_expr == 0
+            oos_cond = _stock_status_condition("out_of_stock", avail_expr)
             stmt = stmt.where(oos_cond)
             count_stmt = count_stmt.where(oos_cond)
         if stock_status is not None and stock_status.strip():
@@ -189,22 +220,7 @@ class ResourceService:
                     f"Unsupported stock_status '{ss}'. "
                     f"Allowed: {', '.join(sorted(ALLOWED_STOCK_STATUSES))}."
                 )
-            if ss == "out_of_stock":
-                ss_cond = avail_expr == 0
-            elif ss == "low_stock":
-                ss_cond = and_(
-                    avail_expr > 0,
-                    Resource.low_stock_threshold.is_not(None),
-                    avail_expr <= Resource.low_stock_threshold,
-                )
-            else:  # in_stock
-                ss_cond = and_(
-                    avail_expr > 0,
-                    or_(
-                        Resource.low_stock_threshold.is_(None),
-                        avail_expr > Resource.low_stock_threshold,
-                    ),
-                )
+            ss_cond = _stock_status_condition(ss, avail_expr)
             stmt = stmt.where(ss_cond)
             count_stmt = count_stmt.where(ss_cond)
         if location is not None and location.strip():
@@ -276,6 +292,7 @@ class ResourceService:
         low_stock_threshold: Decimal = Decimal(0),
         requires_approval: bool = True,
     ) -> Resource:
+        lock_category_hierarchy(session)
         require_active_user(session, actor_id, "Actor")
 
         clean_sku = _normalize_required(sku, "sku", 64)
@@ -293,20 +310,32 @@ class ResourceService:
         threshold = _validate_threshold(clean_type, low_stock_threshold)
 
         cat = session.execute(
-            select(Category.id, Category.is_active).where(Category.id == category_id)
+            select(Category.id, Category.parent_id, Category.is_active).where(
+                Category.id == category_id
+            )
         ).one_or_none()
         if cat is None:
             raise NotFoundError(f"Category '{category_id}' not found.")
         if not cat.is_active:
             raise ConflictError(
-                f"Category '{category_id}' is inactive and cannot accept new resources."
+                f"Category '{category_id}' is inactive and cannot accept new resources.",
+                code=ERR_LIFECYCLE_CONFLICT,
             )
+        assert_active_category_ancestors(
+            session,
+            cat.parent_id,
+            inactive_code=ERR_LIFECYCLE_CONFLICT,
+            visited={cat.id},
+        )
 
         dup = session.execute(
             select(Resource.id).where(Resource.sku == clean_sku)
         ).scalar_one_or_none()
         if dup is not None:
-            raise ConflictError(f"Resource with SKU '{clean_sku}' already exists.")
+            raise ConflictError(
+                f"Resource with SKU '{clean_sku}' already exists.",
+                code=ERR_DUPLICATE_IDENTIFIER,
+            )
 
         clean_desc = description.strip() if description and description.strip() else None
         clean_loc = location.strip() if location and location.strip() else None
@@ -367,10 +396,13 @@ class ResourceService:
         low_stock_threshold: Decimal | None = None,
         requires_approval: bool | None = None,
     ) -> Resource:
+        if category_id is not None:
+            lock_category_hierarchy(session)
         require_active_user(session, actor_id, "Actor")
-        res = session.execute(
-            select(Resource).where(Resource.id == resource_id).with_for_update()
-        ).scalar_one_or_none()
+        stmt = select(Resource).where(Resource.id == resource_id).with_for_update()
+        if category_id is not None:
+            stmt = stmt.execution_options(populate_existing=True)
+        res = session.execute(stmt).scalar_one_or_none()
         if res is None:
             raise NotFoundError(f"Resource '{resource_id}' not found.")
 
@@ -379,14 +411,23 @@ class ResourceService:
 
         if category_id is not None and category_id != res.category_id:
             cat = session.execute(
-                select(Category.id, Category.is_active).where(Category.id == category_id)
+                select(Category.id, Category.parent_id, Category.is_active).where(
+                    Category.id == category_id
+                )
             ).one_or_none()
             if cat is None:
                 raise NotFoundError(f"Category '{category_id}' not found.")
             if not cat.is_active:
                 raise ConflictError(
-                    f"Category '{category_id}' is inactive and cannot accept resources."
+                    f"Category '{category_id}' is inactive and cannot accept resources.",
+                    code=ERR_LIFECYCLE_CONFLICT,
                 )
+            assert_active_category_ancestors(
+                session,
+                cat.parent_id,
+                inactive_code=ERR_LIFECYCLE_CONFLICT,
+                visited={cat.id},
+            )
             before["category_id"] = str(res.category_id)
             res.category_id = category_id
             after["category_id"] = str(category_id)
@@ -398,7 +439,10 @@ class ResourceService:
                     select(Resource.id).where(Resource.sku == clean_sku, Resource.id != res.id)
                 ).scalar_one_or_none()
                 if dup is not None:
-                    raise ConflictError(f"Resource with SKU '{clean_sku}' already exists.")
+                    raise ConflictError(
+                        f"Resource with SKU '{clean_sku}' already exists.",
+                        code=ERR_DUPLICATE_IDENTIFIER,
+                    )
                 before["sku"] = res.sku
                 res.sku = clean_sku
                 after["sku"] = clean_sku
@@ -429,7 +473,8 @@ class ResourceService:
                 if has_movement is not None:
                     raise ConflictError(
                         "unit_of_measure cannot be changed after inventory movements "
-                        "have been recorded for this resource."
+                        "have been recorded for this resource.",
+                        code=ERR_UNIT_IMMUTABLE,
                     )
                 before["unit_of_measure"] = res.unit_of_measure
                 res.unit_of_measure = clean_uom
@@ -509,13 +554,17 @@ class ResourceService:
         reason: str,
     ) -> Resource:
         """Reactivate a soft-deactivated resource without auto-reactivating related records."""
+        lock_category_hierarchy(session)
         require_active_user(session, actor_id, "Actor")
         clean_reason = reason.strip()
         if not clean_reason or len(clean_reason) > 2000:
             raise ValidationError("reason must be between 1 and 2000 characters.")
 
         res = session.execute(
-            select(Resource).where(Resource.id == resource_id).with_for_update()
+            select(Resource)
+            .where(Resource.id == resource_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if res is None:
             raise NotFoundError(f"Resource '{resource_id}' not found.")
@@ -524,12 +573,21 @@ class ResourceService:
             return res
 
         cat = session.execute(
-            select(Category.id, Category.is_active).where(Category.id == res.category_id)
+            select(Category.id, Category.parent_id, Category.is_active).where(
+                Category.id == res.category_id
+            )
         ).one_or_none()
         if cat is None or not cat.is_active:
             raise ConflictError(
-                f"Cannot reactivate resource '{res.id}' while its category is inactive."
+                f"Cannot reactivate resource '{res.id}' while its category is inactive.",
+                code=ERR_LIFECYCLE_CONFLICT,
             )
+        assert_active_category_ancestors(
+            session,
+            cat.parent_id,
+            inactive_code=ERR_LIFECYCLE_CONFLICT,
+            visited={cat.id},
+        )
 
         res.is_active = True
         session.flush()
@@ -567,30 +625,34 @@ class ResourceService:
             raise ValidationError("Movement reason must be non-empty.")
         clean_ref_type = _clean_optional_ref(reference_type, reference_id)
 
-        norm_delta = normalize_decimal_3(quantity_delta, field="quantity")
+        norm_delta = normalize_inventory_quantity(quantity_delta, field="quantity")
         if norm_delta == 0:
             raise ValidationError("quantity_delta must be non-zero.")
 
         scoped_key = (
-            format_idempotency_key(f"{movement_type}:{actor_id.hex[:12]}", idempotency_key)
+            format_idempotency_key(f"{movement_type}:{actor_id.hex}", idempotency_key)
             if idempotency_key is not None
             else None
         )
         if scoped_key is not None and len(scoped_key) > 100:
             scoped_key = None  # Durable idempotency_records stores full key up to 128 chars.
 
-        abs_qty = abs(norm_delta)
-        res = lock_resources(session, [resource_id])[resource_id]
+        abs_qty = norm_delta.copy_abs()
+        res = lock_resources(session, [resource_id], refresh=True)[resource_id]
         if not res.is_active and movement_type in ("stock_receipt", "consumable_adjustment"):
             raise ConflictError(
                 f"Resource '{res.id}' is inactive; '{movement_type}' is blocked. "
-                "Use physical counts, admin_correction, or loss_write_off for reconciliation."
+                "Use physical counts, admin_correction, or loss_write_off for reconciliation.",
+                code=ERR_INACTIVE_RESOURCE,
             )
         if expected_revision is not None and int(res.inventory_revision or 0) != expected_revision:
             raise ConflictError(
                 f"Stale inventory_revision: expected {expected_revision}, "
-                f"current {int(res.inventory_revision or 0)}."
+                f"current {int(res.inventory_revision or 0)}.",
+                code=ERR_STALE_INVENTORY_REVISION,
             )
+
+        _require_aggregate_consumable(res)
 
         try:
             movement = InventoryService.apply_movement(
@@ -647,6 +709,7 @@ class ResourceService:
                 "inventory_revision": str(int(res.inventory_revision or 0)),
                 "reason": clean_reason,
             },
+            reason=clean_reason,
         )
         return res, movement, False
 
@@ -664,7 +727,7 @@ class ResourceService:
         idempotency_key: str | None = None,
     ) -> tuple[Resource, InventoryMovement, bool]:
         """Record a positive ``stock_receipt`` movement via ``InventoryService.apply_movement``."""
-        norm_qty = normalize_decimal_3(quantity, field="quantity")
+        norm_qty = normalize_inventory_quantity(quantity, field="quantity")
         if norm_qty <= 0:
             raise ValidationError("Stock receipt quantity must be greater than zero.")
         return ResourceService._apply_stock_operation(
@@ -701,7 +764,7 @@ class ResourceService:
                 f"Unsupported adjustment movement_type '{movement_type}'. "
                 f"Allowed: {', '.join(sorted(ADJUSTMENT_MOVEMENT_TYPES))}."
             )
-        norm_delta = normalize_decimal_3(quantity_delta, field="quantity_delta")
+        norm_delta = normalize_inventory_quantity(quantity_delta, field="quantity_delta")
         if norm_delta == 0:
             raise ValidationError("quantity_delta must be non-zero.")
         if movement_type == "loss_write_off" and norm_delta > 0:
@@ -741,11 +804,11 @@ class ResourceService:
         if not clean_reason:
             raise ValidationError("Physical count reason must be non-empty.")
 
-        norm_counted = normalize_decimal_3(counted_quantity, field="counted_quantity")
+        norm_counted = normalize_inventory_quantity(counted_quantity, field="counted_quantity")
         if norm_counted < 0:
             raise ValidationError("counted_quantity cannot be negative.")
 
-        res = lock_resources(session, [resource_id])[resource_id]
+        res = lock_resources(session, [resource_id], refresh=True)[resource_id]
         if res.resource_type != "consumable" and norm_counted != norm_counted.to_integral_value():
             raise ValidationError(
                 "Non-consumable resources require an integer counted_quantity."
@@ -753,10 +816,14 @@ class ResourceService:
         if int(res.inventory_revision or 0) != expected_revision:
             raise ConflictError(
                 f"Stale inventory_revision: expected {expected_revision}, "
-                f"current {int(res.inventory_revision or 0)}."
+                f"current {int(res.inventory_revision or 0)}.",
+                code=ERR_STALE_INVENTORY_REVISION,
             )
 
-        delta = norm_counted - res.on_hand_qty
+        _require_aggregate_consumable(res)
+
+        on_hand = normalize_inventory_quantity(res.on_hand_qty, field="on_hand_qty")
+        delta = Context(prec=15).subtract(norm_counted, on_hand)
         if delta == 0:
             record_audit_log(
                 session,
@@ -771,6 +838,7 @@ class ResourceService:
                     "no_change": True,
                     "reason": clean_reason,
                 },
+                reason=clean_reason,
             )
             return res, None, True
 
@@ -778,7 +846,9 @@ class ResourceService:
             "consumable_adjustment" if res.resource_type == "consumable" else "admin_correction"
         )
         scoped_key = (
-            format_idempotency_key(f"physical_count:{actor_id.hex[:12]}", idempotency_key)
+            format_idempotency_key(
+                f"{movement_type}:physical_count:{actor_id.hex}", idempotency_key
+            )
             if idempotency_key is not None
             else None
         )
@@ -789,7 +859,7 @@ class ResourceService:
             session,
             resource_id=res.id,
             movement_type=movement_type,
-            quantity=abs(delta),
+            quantity=delta.copy_abs(),
             actor_id=actor_id,
             reason=clean_reason,
             on_hand_delta=delta,
@@ -813,5 +883,6 @@ class ResourceService:
                 "inventory_revision": str(int(res.inventory_revision or 0)),
                 "reason": clean_reason,
             },
+            reason=clean_reason,
         )
         return res, movement, False

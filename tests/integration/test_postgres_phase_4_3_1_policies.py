@@ -212,7 +212,78 @@ def test_phase_4_3_1_policy_enforcement(rt_engine: Engine, pg_engine: Engine) ->
             low_stock_threshold=Decimal(1),
             is_active=True,
         )
-        db.add_all([r_oos, r_low, r_in, machine_res])
+        # Additional W16 matrix rows: inactive depleted/low, zero-threshold boundaries,
+        # and reserved+unavailable reducing available_qty into low_stock.
+        r_inact_oos = Resource(
+            category_id=cat.id,
+            sku=f"IOOS-{suffix}",
+            name="Inactive Depleted",
+            resource_type="consumable",
+            usage_mode="take_away",
+            unit_of_measure="kg",
+            on_hand_qty=Decimal(0),
+            low_stock_threshold=Decimal(2),
+            is_active=False,
+        )
+        r_inact_low = Resource(
+            category_id=cat.id,
+            sku=f"ILOW-{suffix}",
+            name="Inactive Low",
+            resource_type="consumable",
+            usage_mode="take_away",
+            unit_of_measure="kg",
+            on_hand_qty=Decimal(1),
+            low_stock_threshold=Decimal(2),
+            is_active=False,
+        )
+        r_zero_oos = Resource(
+            category_id=cat.id,
+            sku=f"ZOOS-{suffix}",
+            name="Zero Threshold Empty",
+            resource_type="consumable",
+            usage_mode="take_away",
+            unit_of_measure="kg",
+            on_hand_qty=Decimal(0),
+            low_stock_threshold=Decimal(0),
+            is_active=True,
+        )
+        r_zero_in = Resource(
+            category_id=cat.id,
+            sku=f"ZIN-{suffix}",
+            name="Zero Threshold Stocked",
+            resource_type="consumable",
+            usage_mode="take_away",
+            unit_of_measure="kg",
+            on_hand_qty=Decimal("3.000"),
+            low_stock_threshold=Decimal(0),
+            is_active=True,
+        )
+        r_res_low = Resource(
+            category_id=cat.id,
+            sku=f"RLOW-{suffix}",
+            name="Reserved Low",
+            resource_type="consumable",
+            usage_mode="take_away",
+            unit_of_measure="kg",
+            on_hand_qty=Decimal("5.000"),
+            reserved_qty=Decimal("2.000"),
+            unavailable_qty=Decimal("1.000"),
+            low_stock_threshold=Decimal("2.000"),
+            is_active=True,
+        )
+        db.add_all(
+            [
+                r_oos,
+                r_low,
+                r_in,
+                machine_res,
+                r_inact_oos,
+                r_inact_low,
+                r_zero_oos,
+                r_zero_in,
+                r_res_low,
+            ]
+        )
         db.flush()
 
         asset = ResourceAsset(
@@ -251,6 +322,12 @@ def test_phase_4_3_1_policy_enforcement(rt_engine: Engine, pg_engine: Engine) ->
 
         cat_id = cat.id
         r_oos_id, r_low_id, r_in_id = r_oos.id, r_low.id, r_in.id
+        r_inact_oos_id, r_inact_low_id = r_inact_oos.id, r_inact_low.id
+        r_zero_oos_id, r_zero_in_id, r_res_low_id = (
+            r_zero_oos.id,
+            r_zero_in.id,
+            r_res_low.id,
+        )
         machine_res_id, asset_id, ext_id = machine_res.id, asset.id, ext.id
 
     try:
@@ -279,39 +356,90 @@ def test_phase_4_3_1_policy_enforcement(rt_engine: Engine, pg_engine: Engine) ->
             ).status_code
             == 403
         )
+        for client, headers in ((c_m, h_m), (c_r, h_r)):
+            denied = client.post(
+                f"/api/v1/inventory/resources/{r_in_id}/receipts",
+                json={"quantity": "1", "reason": "Requires both permissions"},
+                headers=headers,
+            )
+            assert denied.status_code == 403
 
-        # 2. stock_status filter exact boundaries
-        assert [
+        # 2. stock_status & exclusive low_stock_only matrix (incl. zero-threshold & active scope)
+        assert {
             i["id"]
             for i in c_r.get(
                 "/api/v1/inventory/resources", params={"stock_status": "out_of_stock"}
             ).json()["items"]
-        ] == [str(r_oos_id)]
+        } == {str(r_oos_id), str(r_inact_oos_id), str(r_zero_oos_id)}
+        expected_low_all = {
+            str(r_low_id),
+            str(machine_res_id),
+            str(r_inact_low_id),
+            str(r_res_low_id),
+        }
         assert {
             i["id"]
             for i in c_r.get(
                 "/api/v1/inventory/resources", params={"stock_status": "low_stock"}
             ).json()["items"]
-        } == {str(r_low_id), str(machine_res_id)}
+        } == expected_low_all
+        # low_stock_only matches exclusive stock_status=low_stock identically
+        assert {
+            i["id"]
+            for i in c_r.get(
+                "/api/v1/inventory/resources", params={"low_stock_only": "true"}
+            ).json()["items"]
+        } == expected_low_all
+        # Active scope + pagination-independent total + deterministic sorting
+        act_low_page = c_r.get(
+            "/api/v1/inventory/resources",
+            params={
+                "is_active": "true",
+                "stock_status": "low_stock",
+                "sort_by": "available_qty",
+                "sort_order": "asc",
+                "limit": 1,
+                "offset": 0,
+            },
+        ).json()
+        assert act_low_page["total"] == 3
+        assert len(act_low_page["items"]) == 1
+        assert act_low_page["items"][0]["id"] == str(machine_res_id)
+
         in_ids = {
             i["id"]
             for i in c_r.get(
                 "/api/v1/inventory/resources", params={"stock_status": "in_stock"}
             ).json()["items"]
         }
-        assert str(r_in_id) in in_ids
+        assert {str(r_in_id), str(r_zero_in_id)}.issubset(in_ids)
         assert str(r_low_id) not in in_ids
         assert str(r_oos_id) not in in_ids
-        assert (
-            c_r.get("/api/v1/inventory/resources", params={"stock_status": "bogus"}).status_code
-            == 422
+        assert str(r_zero_oos_id) not in in_ids
+        assert str(r_res_low_id) not in in_ids
+        invalid_stock_status = c_r.get(
+            "/api/v1/inventory/resources", params={"stock_status": "bogus"}
+        )
+        assert invalid_stock_status.status_code == 422
+        assert invalid_stock_status.json()["code"] == "VALIDATION_ERROR"
+        assert invalid_stock_status.json()["detail"].startswith(
+            "Unsupported stock_status 'bogus'."
         )
 
         # 3. Category deactivation blocked while active resources exist -> 409
-        assert (
-            c_rm.post(f"/api/v1/inventory/categories/{cat_id}/deactivate", headers=h_rm).status_code
-            == 409
+        dependent_category = c_rm.post(
+            f"/api/v1/inventory/categories/{cat_id}/deactivate", headers=h_rm
         )
+        assert dependent_category.status_code == 409
+        assert dependent_category.json()["code"] == "CATEGORY_DEPENDENCY"
+
+        category_cycle = c_rm.patch(
+            f"/api/v1/inventory/categories/{cat_id}/parent",
+            json={"parent_id": str(cat_id)},
+            headers=h_rm,
+        )
+        assert category_cycle.status_code == 422
+        assert category_cycle.json()["code"] == "CATEGORY_CYCLE"
 
         # 4. Deactivate resource & enforce inactive-resource stock restrictions
         assert (
@@ -321,26 +449,24 @@ def test_phase_4_3_1_policy_enforcement(rt_engine: Engine, pg_engine: Engine) ->
             == 200
         )
         # Routine receipt & ordinary consumable_adjustment blocked -> 409
-        assert (
-            c_rm.post(
-                f"/api/v1/inventory/resources/{r_in_id}/receipts",
-                json={"quantity": "5", "reason": "Blocked receipt"},
-                headers=h_rm,
-            ).status_code
-            == 409
+        inactive_receipt = c_rm.post(
+            f"/api/v1/inventory/resources/{r_in_id}/receipts",
+            json={"quantity": "5", "reason": "Blocked receipt"},
+            headers={**h_rm, "Idempotency-Key": uuid.uuid4().hex},
         )
-        assert (
-            c_rm.post(
-                f"/api/v1/inventory/resources/{r_in_id}/adjustments",
-                json={
-                    "movement_type": "consumable_adjustment",
-                    "quantity_delta": "-1",
-                    "reason": "Blocked ordinary adjustment",
-                },
-                headers=h_rm,
-            ).status_code
-            == 409
+        assert inactive_receipt.status_code == 409
+        assert inactive_receipt.json()["code"] == "INACTIVE_RESOURCE"
+        inactive_adjustment = c_rm.post(
+            f"/api/v1/inventory/resources/{r_in_id}/adjustments",
+            json={
+                "movement_type": "consumable_adjustment",
+                "quantity_delta": "-1",
+                "reason": "Blocked ordinary adjustment",
+            },
+            headers={**h_rm, "Idempotency-Key": uuid.uuid4().hex},
         )
+        assert inactive_adjustment.status_code == 409
+        assert inactive_adjustment.json()["code"] == "INACTIVE_RESOURCE"
         # Allowed reconciliation: physical count, admin_correction, loss_write_off
         assert (
             c_rm.post(
@@ -350,7 +476,7 @@ def test_phase_4_3_1_policy_enforcement(rt_engine: Engine, pg_engine: Engine) ->
                     "expected_revision": "0",
                     "reason": "Verified inactive stock",
                 },
-                headers=h_rm,
+                headers={**h_rm, "Idempotency-Key": uuid.uuid4().hex},
             ).status_code
             == 200
         )
@@ -362,7 +488,7 @@ def test_phase_4_3_1_policy_enforcement(rt_engine: Engine, pg_engine: Engine) ->
                     "quantity_delta": "-1",
                     "reason": "Authorized write-down",
                 },
-                headers=h_rm,
+                headers={**h_rm, "Idempotency-Key": uuid.uuid4().hex},
             ).status_code
             == 201
         )
@@ -374,7 +500,7 @@ def test_phase_4_3_1_policy_enforcement(rt_engine: Engine, pg_engine: Engine) ->
                     "quantity_delta": "-1",
                     "reason": "Expired stock disposal",
                 },
-                headers=h_rm,
+                headers={**h_rm, "Idempotency-Key": uuid.uuid4().hex},
             ).status_code
             == 201
         )
@@ -405,6 +531,14 @@ def test_phase_4_3_1_policy_enforcement(rt_engine: Engine, pg_engine: Engine) ->
             == 200
         )
 
+        unit_change = c_rm.patch(
+            f"/api/v1/inventory/resources/{r_in_id}",
+            json={"unit_of_measure": "g"},
+            headers=h_rm,
+        )
+        assert unit_change.status_code == 409
+        assert unit_change.json()["code"] == "UNIT_IMMUTABLE"
+
         # 6. Booking extension approval blocked when resource inactive; rejection still allowed
         assert (
             c_rm.post(
@@ -432,19 +566,31 @@ def test_phase_4_3_1_policy_enforcement(rt_engine: Engine, pg_engine: Engine) ->
             db.commit()
             assert rejected.status == "rejected"
 
-        # Verify audit trail includes resource.reactivated
+        # Verify audit trail includes resource.reactivated and W13 top-level reasons
         with Session(pg_engine) as chk:
-            acts = set(
-                chk.execute(
-                    select(AuditLog.action).where(
-                        AuditLog.entity_type == "resource",
-                        AuditLog.entity_id == r_in_id,
-                    )
+            audit_rows = chk.execute(
+                select(AuditLog.action, AuditLog.reason, AuditLog.after_data).where(
+                    AuditLog.entity_type == "resource",
+                    AuditLog.entity_id == r_in_id,
                 )
-                .scalars()
-                .all()
-            )
+            ).all()
+            acts = {row.action for row in audit_rows}
             assert {"resource.deactivated", "resource.reactivated"}.issubset(acts)
+            pc_verified = [
+                row for row in audit_rows if row.action == "inventory.physical_count_verified"
+            ]
+            assert len(pc_verified) == 1
+            assert pc_verified[0].reason == "Verified inactive stock"
+            assert pc_verified[0].after_data["reason"] == "Verified inactive stock"
+            adj_reasons = {
+                (row.reason, row.after_data["reason"])
+                for row in audit_rows
+                if row.action == "inventory.stock_adjusted"
+            }
+            assert adj_reasons == {
+                ("Authorized write-down", "Authorized write-down"),
+                ("Expired stock disposal", "Expired stock disposal"),
+            }
     finally:
         with Session(pg_engine) as cl:
             cl.execute(delete(IdempotencyRecord))

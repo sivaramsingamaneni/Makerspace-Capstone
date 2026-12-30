@@ -27,6 +27,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
 RESOURCE_TYPES = ("asset", "reusable_tool", "consumable")
+MAX_BOOKING_DURATION_MINUTES = 2**31 - 1
 USAGE_MODES = ("take_away", "onsite_only", "both")
 ASSET_STATUSES = (
     "available",

@@ -1,0 +1,19 @@
+# Dedicated local frontend-integration cluster. No main or automated-test volumes.
+name: makerspace-v2-integration
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: makerspace-v2-integration-db
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: makerspace_v2_integration_cluster_admin
+      POSTGRES_PASSWORD: ${INTEGRATION_CLUSTER_ADMIN_PASSWORD:?Supply a private integration cluster admin password}
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - postgres_integration_data:/var/lib/postgresql/data
+
+volumes:
+  postgres_integration_data:
+    name: makerspace_v2_integration_postgres_data

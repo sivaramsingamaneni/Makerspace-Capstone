@@ -4,12 +4,21 @@ import re
 import uuid
 from typing import Any
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.catalog import Category, Resource
 from app.services.audit import record_audit_log
-from app.services.errors import ConflictError, NotFoundError, ValidationError
+from app.services.category_lock import assert_active_category_ancestors, lock_category_hierarchy
+from app.services.errors import (
+    ERR_CATEGORY_CYCLE,
+    ERR_CATEGORY_DEPENDENCY,
+    ERR_DUPLICATE_IDENTIFIER,
+    ERR_LIFECYCLE_CONFLICT,
+    ConflictError,
+    NotFoundError,
+    ValidationError,
+)
 from app.services.guards import require_active_user
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -101,6 +110,8 @@ class CategoryService:
         description: str | None = None,
         parent_id: uuid.UUID | None = None,
     ) -> Category:
+        if parent_id is not None:
+            lock_category_hierarchy(session)
         require_active_user(session, actor_id, "Actor")
         clean_name = _normalize_name(name)
         clean_slug = _normalize_slug(slug)
@@ -110,18 +121,30 @@ class CategoryService:
             select(Category.id).where(Category.slug == clean_slug)
         ).scalar_one_or_none()
         if existing is not None:
-            raise ConflictError(f"Category with slug '{clean_slug}' already exists.")
+            raise ConflictError(
+                f"Category with slug '{clean_slug}' already exists.",
+                code=ERR_DUPLICATE_IDENTIFIER,
+            )
 
         if parent_id is not None:
             parent_row = session.execute(
-                select(Category.id, Category.is_active).where(Category.id == parent_id)
+                select(Category.id, Category.parent_id, Category.is_active).where(
+                    Category.id == parent_id
+                )
             ).one_or_none()
             if parent_row is None:
                 raise NotFoundError(f"Parent category '{parent_id}' not found.")
             if not parent_row.is_active:
                 raise ConflictError(
-                    f"Parent category '{parent_id}' is inactive and cannot accept new children."
+                    f"Parent category '{parent_id}' is inactive and cannot accept new children.",
+                    code=ERR_CATEGORY_DEPENDENCY,
                 )
+            assert_active_category_ancestors(
+                session,
+                parent_row.parent_id,
+                inactive_code=ERR_CATEGORY_DEPENDENCY,
+                visited={parent_row.id},
+            )
 
         category = Category(
             name=clean_name,
@@ -184,7 +207,10 @@ class CategoryService:
                     )
                 ).scalar_one_or_none()
                 if dup is not None:
-                    raise ConflictError(f"Category with slug '{clean_slug}' already exists.")
+                    raise ConflictError(
+                        f"Category with slug '{clean_slug}' already exists.",
+                        code=ERR_DUPLICATE_IDENTIFIER,
+                    )
                 before["slug"] = category.slug
                 category.slug = clean_slug
                 after["slug"] = clean_slug
@@ -217,12 +243,13 @@ class CategoryService:
         actor_id: uuid.UUID,
     ) -> Category:
         """Soft-deactivate a category if no active children or resources depend on it."""
+        lock_category_hierarchy(session)
         require_active_user(session, actor_id, "Actor")
-        session.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext('makerspace_category_hierarchy'))")
-        )
         category = session.execute(
-            select(Category).where(Category.id == category_id).with_for_update()
+            select(Category)
+            .where(Category.id == category_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if category is None:
             raise NotFoundError(f"Category '{category_id}' not found.")
@@ -238,7 +265,8 @@ class CategoryService:
         if active_child is not None:
             raise ConflictError(
                 f"Category '{category.id}' cannot be deactivated while active child "
-                "categories exist."
+                "categories exist.",
+                code=ERR_CATEGORY_DEPENDENCY,
             )
 
         active_resource = session.execute(
@@ -249,7 +277,8 @@ class CategoryService:
         if active_resource is not None:
             raise ConflictError(
                 f"Category '{category.id}' cannot be deactivated while active resources "
-                "depend on it."
+                "depend on it.",
+                code=ERR_CATEGORY_DEPENDENCY,
             )
 
         category.is_active = False
@@ -274,16 +303,17 @@ class CategoryService:
         reason: str,
     ) -> Category:
         """Reactivate a category after verifying all ancestors are active (no cascade)."""
+        lock_category_hierarchy(session)
         require_active_user(session, actor_id, "Actor")
         clean_reason = reason.strip()
         if not clean_reason or len(clean_reason) > 2000:
             raise ValidationError("reason must be between 1 and 2000 characters.")
 
-        session.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext('makerspace_category_hierarchy'))")
-        )
         category = session.execute(
-            select(Category).where(Category.id == category_id).with_for_update()
+            select(Category)
+            .where(Category.id == category_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if category is None:
             raise NotFoundError(f"Category '{category_id}' not found.")
@@ -295,7 +325,10 @@ class CategoryService:
         current_id: uuid.UUID | None = category.parent_id
         while current_id is not None:
             if current_id in visited:
-                raise ConflictError("Category hierarchy contains a cycle.")
+                raise ConflictError(
+                    "Category hierarchy contains a cycle.",
+                    code=ERR_LIFECYCLE_CONFLICT,
+                )
             visited.add(current_id)
             parent_row = session.execute(
                 select(Category.id, Category.parent_id, Category.is_active).where(
@@ -307,7 +340,8 @@ class CategoryService:
             if not parent_row.is_active:
                 raise ConflictError(
                     f"Cannot reactivate category '{category.id}' while ancestor "
-                    f"'{current_id}' is inactive."
+                    f"'{current_id}' is inactive.",
+                    code=ERR_CATEGORY_DEPENDENCY,
                 )
             current_id = parent_row.parent_id
 
@@ -334,29 +368,32 @@ class CategoryService:
         actor_id: uuid.UUID,
     ) -> Category:
         """Set or clear a category's parent after verifying no hierarchy cycle is created."""
+        lock_category_hierarchy(session)
         require_active_user(session, actor_id, "Actor")
 
-        # Serialize concurrent hierarchy moves (INV-020) to prevent multi-node cycle races.
-        session.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext('makerspace_category_hierarchy'))")
-        )
-
         category = session.execute(
-            select(Category).where(Category.id == category_id).with_for_update()
+            select(Category)
+            .where(Category.id == category_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if category is None:
             raise NotFoundError(f"Category '{category_id}' not found.")
 
         if parent_id is not None:
             if parent_id == category_id:
-                raise ValidationError("A category cannot be its own parent.")
+                raise ValidationError(
+                    "A category cannot be its own parent.",
+                    code=ERR_CATEGORY_CYCLE,
+                )
 
             visited: set[uuid.UUID] = {category_id}
             current_id: uuid.UUID | None = parent_id
             while current_id is not None:
                 if current_id in visited:
                     raise ValidationError(
-                        "Setting this parent would create a cycle in the category hierarchy."
+                        "Setting this parent would create a cycle in the category hierarchy.",
+                        code=ERR_CATEGORY_CYCLE,
                     )
                 visited.add(current_id)
                 parent_row = session.execute(
@@ -368,12 +405,14 @@ class CategoryService:
                     raise NotFoundError(f"Parent category '{current_id}' not found.")
                 if not parent_row.is_active:
                     raise ConflictError(
-                        f"Category '{current_id}' in parent chain is inactive."
+                        f"Category '{current_id}' in parent chain is inactive.",
+                        code=ERR_CATEGORY_DEPENDENCY,
                     )
                 current_id = parent_row.parent_id
 
         prev_parent = category.parent_id
         category.parent_id = parent_id
+        session.flush()
 
         record_audit_log(
             session,

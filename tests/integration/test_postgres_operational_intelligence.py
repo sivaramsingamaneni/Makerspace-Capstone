@@ -200,9 +200,20 @@ def test_operational_intelligence_metrics_auth_and_read_only(
             on_hand_qty=Decimal("20.000"),
             low_stock_threshold=Decimal("3.000"),
         )
-        db.add_all([laser, printer, drill, pla, acrylic])
+        # Depleted consumable verifies W16 inclusive replenishment compatibility.
+        empty_tape = Resource(
+            category_id=cat.id,
+            sku=f"TAPE-{suffix}",
+            name="Empty Tape",
+            resource_type="consumable",
+            usage_mode="take_away",
+            unit_of_measure="roll",
+            on_hand_qty=Decimal("0.000"),
+            low_stock_threshold=Decimal("2.000"),
+        )
+        db.add_all([laser, printer, drill, pla, acrylic, empty_tape])
         db.flush()
-        res_ids.extend([laser.id, printer.id, drill.id, pla.id, acrylic.id])
+        res_ids.extend([laser.id, printer.id, drill.id, pla.id, acrylic.id, empty_tape.id])
 
         a_laser = ResourceAsset(
             resource_id=laser.id,
@@ -402,14 +413,16 @@ def test_operational_intelligence_metrics_auth_and_read_only(
         assert ma.json()["items"][0]["name"] == "Cordless Drill"
         assert Decimal(str(ma.json()["items"][0]["total_allocated_qty"])) == Decimal(1)
 
-        # 3. Consumable stock & low-stock
+        # 3. Consumable stock & low-stock (inclusive replenishment: includes available=0)
         cs = client.get("/api/v1/intelligence/consumables/stock", params={"low_stock_only": "true"})
         assert cs.status_code == 200
-        assert cs.json()["total"] == 1
-        assert cs.json()["low_stock_total"] == 1
-        assert cs.json()["items"][0]["name"] == "PLA Filament"
-        assert Decimal(str(cs.json()["items"][0]["available_qty"])) == Decimal("4.000")
-        assert cs.json()["items"][0]["is_low_stock"] is True
+        assert cs.json()["total"] == 2
+        assert cs.json()["low_stock_total"] == 2
+        cs_by_name = {i["name"]: i for i in cs.json()["items"]}
+        assert Decimal(str(cs_by_name["PLA Filament"]["available_qty"])) == Decimal("4.000")
+        assert cs_by_name["PLA Filament"]["is_low_stock"] is True
+        assert Decimal(str(cs_by_name["Empty Tape"]["available_qty"])) == Decimal("0.000")
+        assert cs_by_name["Empty Tape"]["is_low_stock"] is True
 
         # 4. Consumable depletion: PLA has rate 5.5/11 = 0.5/day; Acrylic has insufficient_history
         cd = client.get(

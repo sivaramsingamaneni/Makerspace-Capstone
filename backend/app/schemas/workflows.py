@@ -3,9 +3,11 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.catalog import MAX_BOOKING_DURATION_MINUTES
 
 
 # --- Requests ---
@@ -201,7 +203,7 @@ class InventoryResourceResponse(BaseModel):
     id: uuid.UUID
     category_id: uuid.UUID
     name: str
-    sku: str | None = None
+    sku: str
     description: str | None = None
     resource_type: str
     usage_mode: str
@@ -212,12 +214,12 @@ class InventoryResourceResponse(BaseModel):
     allocated_qty: Decimal
     unavailable_qty: Decimal
     available_qty: Decimal
-    low_stock_threshold: Decimal | None = None
+    low_stock_threshold: Decimal
     inventory_revision: str = "0"
     requires_approval: bool = True
     is_active: bool
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
 
 
 class CreateResourcePayload(BaseModel):
@@ -244,7 +246,11 @@ class UpdateResourcePayload(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     unit_of_measure: str | None = Field(default=None, min_length=1, max_length=30)
     location: str | None = Field(default=None, max_length=150)
-    low_stock_threshold: Decimal | None = Field(default=None, ge=0)
+    low_stock_threshold: Decimal = Field(
+        default=None,  # type: ignore[assignment]
+        ge=0,
+        json_schema_extra=lambda schema: schema.pop("default", None),
+    )
     requires_approval: bool | None = None
 
 
@@ -380,7 +386,9 @@ class CreateAssetPayload(BaseModel):
     serial_number: str | None = Field(default=None, max_length=100)
     condition: Literal["new", "good", "fair"] = "good"
     is_bookable: bool = False
-    max_booking_duration_minutes: int | None = Field(default=None, gt=0)
+    max_booking_duration_minutes: int | None = Field(
+        default=None, gt=0, le=MAX_BOOKING_DURATION_MINUTES
+    )
     location: str | None = Field(default=None, max_length=150)
     purchased_at: date | None = None
     notes: str | None = Field(default=None, max_length=2000)
@@ -401,7 +409,9 @@ class UpdateAssetPayload(BaseModel):
     serial_number: str | None = Field(default=None, max_length=100)
     condition: Literal["new", "good", "fair", "damaged", "unusable"] | None = None
     is_bookable: bool | None = None
-    max_booking_duration_minutes: int | None = Field(default=None, gt=0)
+    max_booking_duration_minutes: int | None = Field(
+        default=None, gt=0, le=MAX_BOOKING_DURATION_MINUTES
+    )
     location: str | None = Field(default=None, max_length=150)
     purchased_at: date | None = None
     notes: str | None = Field(default=None, max_length=2000)
@@ -515,3 +525,20 @@ class CatalogResourceListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class OperationOutcomeResponse(BaseModel):
+    """Candidate W11 read-only operation outcome recovery response (Option A)."""
+
+    operation: Literal[
+        "stock_receipt",
+        "stock_adjustment",
+        "physical_count",
+        "asset_register",
+        "asset_retire",
+    ]
+    outcome: Literal["committed", "unknown", "legacy_reconciliation_required"]
+    target_type: Literal["resource", "resource_asset"] | None = None
+    target_id: uuid.UUID | None = None
+    original_status: int | None = None
+    original_response: dict[str, Any] | None = None

@@ -90,7 +90,7 @@ class DashboardSummaryResponse(BaseModel):
 class LowStockItem(BaseModel):
     id: uuid.UUID
     name: str
-    sku: str | None = None
+    sku: str
     resource_type: str
     unit_of_measure: str
     on_hand_qty: Decimal
