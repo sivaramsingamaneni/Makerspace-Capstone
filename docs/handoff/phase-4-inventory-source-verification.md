@@ -3232,3 +3232,32 @@ Read-only preflight confirmed same-host exclusive port reuse was feasible with *
 - `P3-3` (`inventory_fixtures.py:1672`): summary dict hardcodes `"dashboard_total_on_hand": "21.000"` after `_verify_stock_reports` verifies the actual sum. **Deferred.**
 - `P3-4` (`inventory_fixtures.py:424-435, 495-508`): POSIX permission check applies to leaf `fixture-journals` rather than ancestor directories, and `atomic_write_journal` catches `OSError` only rather than wrapping unexpected `Decimal` `TypeError`. **Deferred.**
 - **Platform and release boundaries:** Native Windows `os.link` hardlink test remains skipped in the sandbox (`WinError 5`); macOS/POSIX runtime execution (`fcntl.flock`, `0700`/`0600`, `_sync_directory`) remains **unverified** (do not claim portability has been demonstrated on macOS); live Saketh frontend integration has **not** passed; full backend regression, R01/R02 reliability, live Ollama, controlled temporary cleanup, controlled commit, committed revision-specific OpenAPI snapshot, joint Inventory API freeze, and PR #5 approval remain **pending**.
+
+## Phase 4.8.4D.3A — F9/F10 contract reconciliation and offline verification
+
+**Scope:** Narrow documentation-only reconciliation against published release candidate commit `a0dd116cf48b2fa365a94227c1ce4f5df046a600` (tree `548a2ef526ba55aa6b2c74acb4bc9ce63285c992`, `origin/feature/phase-4-inventory-backend` `0/0`, PR #5 open and unmerged). Zero backend runtime, CORS, security enforcement, database, Docker, frontend, or Git-ref changes were made. Joint Inventory API freeze is **NOT** declared.
+
+- **F8 (v1 recovery preservation):** Jointly accepted fail-closed MVP policy (preserve existing v1 recovery records untouched; retain actor-wide blocking when legacy v1 records exist). Live frontend UI acceptance remains pending.
+- **F9 (W11 CORS `Cache-Control` request header — frontend-only resolution supported):**
+  - `backend/app/application.py:113`: `CORSMiddleware` allows `["Content-Type", "X-CSRF-Token", "X-Correlation-ID", "Idempotency-Key"]` (`allow_credentials=True`, explicit `allow_origins`).
+  - Installed `starlette==1.11.2`: `SAFELISTED_HEADERS = ['Accept', 'Accept-Language', 'Content-Language', 'Content-Type']`. Neither `Cache-Control` nor `Idempotency-Key` is safelisted; `Idempotency-Key` is explicitly allowed, `Cache-Control` is **not**.
+  - `_is_outcome_recovery_request` (`backend/app/application.py:36-41`) matches `method == "GET"` strictly; `_OutcomeRecoveryNoStoreASGI` enforces `Cache-Control: no-store` on FastAPI W11 `GET` responses (`200`, `401`, `403`, `409`, `422`, unexpected `500`), not `OPTIONS` preflight or external reverse proxies.
+  - Offline in-process `TestClient` preflight probe (`Origin: http://127.0.0.1:3000`, `Access-Control-Request-Method: GET`):
+    - `Access-Control-Request-Headers: Idempotency-Key, Cache-Control` -> `400 'Disallowed CORS headers'` (`Cache-Control: None`).
+    - `Access-Control-Request-Headers: idempotency-key, cache-control` -> `400 'Disallowed CORS headers'` (`Cache-Control: None`).
+    - `Access-Control-Request-Headers: Idempotency-Key` -> `200 'OK'` (`ACAO: http://127.0.0.1:3000`, `ACAC: true`, `Cache-Control: None`).
+    - Disallowed `Origin: http://127.0.0.1:3001` with `Idempotency-Key` -> `400 'Disallowed CORS origin'` (`ACAO: None`).
+  - Supported resolution: remove authored `Cache-Control` request header in the frontend (**not yet implemented by Saketh**) while preserving `fetch` `cache: "no-store"`, `credentials: "include"`, single `Idempotency-Key`, backend response `no-store`, and no app/SW caching. Backend CORS is unchanged. Real-browser (Chromium + WebKit) acceptance remains pending.
+- **F10 (`Origin` header validation vs. missing `Origin`):**
+  - `backend/app/api/deps.py:35-46, 99-112` and `backend/app/api/auth.py:47, 174`: `validate_origin_header()` checks `Origin` only when present (`origin is not None`), rejecting empty, `"null"`, or non-allowlisted values with `403` (`ORIGIN_REJECTED` under `/api/v1/inventory*`, plain `403` elsewhere). Missing `Origin` passes through for compatible non-browser clients and never bypasses authentication, CSRF (`X-CSRF-Token`), or RBAC permissions.
+  - Reconciled misleading mandatory-`Origin` wording in `docs/handoff/frontend-integration-handoff.md` without changing backend enforcement.
+- **Portable fixture runner LF/CRLF checksum reconciliation (`backend/app/cli/inventory_fixtures.py`, Git blob `8bc08d2f41bd2be328225fefb78aa03e30a6fc4d`):**
+  - Committed LF blob (macOS/Linux): `75,651` bytes, SHA-256 `5589b88b4a61a5a18959c4e3888876963c14ff13b12d88dbe827842b4a9074cc` (`0` CRLFs).
+  - Windows CRLF working-tree checkout: `77,531` bytes, SHA-256 `5c347d14b22a6a624aa411c2d777b0d1b68a407f3f7295e59d9b789abe579744` (`1,880` CRLFs; identical after CRLF->LF normalization).
+- **Guarded offline verification (`scratch/guarded_pytest_m3a1.py`, zero DB/network/FAISS/`.env` access):**
+  - Files: `tests/backend/test_security_hardening.py`, `tests/backend/test_inventory_outcome_recovery.py`, `tests/backend/test_inventory_error_codes.py`, `tests/backend/test_integration_target_config.py`, `tests/backend/test_inventory_http_idempotency.py`.
+  - Result: **`120 passed, 1 warning in 12.36s`**, exit code `0` (expected `StarletteDeprecationWarning` on `TestClient`).
+- **Draft scratch artifacts prepared (existing `inventory_api_freeze_a0dd116` ZIP/dir and original macOS guide preserved untouched):**
+  - `scratch/makerspace_v2_macos_integration_handoff_v2_draft.md` (role-scoped env loading, complete forbidden env families, container-local socket note, ancestor dir `0700` note, LF/CRLF runner checksums, publication vs. pending freeze, Saketh Apple Silicon `uv sync` + OpenAPI regen status).
+  - `scratch/inventory_runtime_contract_errata_post_a0dd116.md` (F8/F9/F10 errata, artifact regeneration matrix, release-update sequence, and live Chromium/WebKit acceptance matrix B01–B12).
+- **Remaining pending gates:** Frontend F9 implementation, macOS Docker/PG/fixture live setup, post-F9 Chromium + WebKit acceptance, future doc commit + regenerated non-schema freeze artifacts, joint Inventory API freeze, full backend regression / R01 / R02 / live Ollama, and PR #5 merge.

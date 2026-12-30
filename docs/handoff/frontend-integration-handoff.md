@@ -1,7 +1,7 @@
 # Makerspace V2 — Consolidated Frontend Integration Handoff (for Saketh)
 
 > **Status:** `RELEASE CANDIDATE FOR INDEPENDENT REVIEW — NOT FINAL API FREEZE.`
-> Live frontend operations remain **disabled pending joint revision-specific acceptance, controlled commit, and source synchronization**. Do not treat this document as final API freeze or assume uncommitted backend changes are already available on `origin/develop`.
+> **Phase 4.8.4D.3A Documentation Reconciliation Notice (uncommitted local doc-only update):** Release candidate commit `a0dd116cf48b2fa365a94227c1ce4f5df046a600` is pushed to `origin/feature/phase-4-inventory-backend` (PR #5 open, unmerged). This working tree adds narrow **F8/F9/F10** documentation reconciliations only — no backend runtime, CORS, or security enforcement changes were made, and **joint Inventory API freeze is NOT declared**. Live frontend operations remain **disabled pending frontend F9 correction, joint revision-specific acceptance, and freeze sign-off**.
 
 **Repository:** `https://github.com/sivaramsingamaneni/Makerspace-Capstone.git`
 **Backend Branch:** `feature/phase-4-inventory-backend` (PR #5 unmerged)
@@ -109,7 +109,7 @@ Phase 4.8.3F independently inspected the correction, source and test assertions 
 
 > **No invented aliases or metrics endpoints:** There is **no** `/inventory/metrics`, **no** `/inventory/physical-count` (singular — the route is plural `/physical-counts`), **no** `/inventory/categories/{id}/delete`, and **no** audit reconciliation write endpoint.
 > **Permission shorthand:** `R` = `inventory.read`, `M` = `inventory.manage`, `B` = `inventory.browse`. These are **flat, independent** permissions (`M` does **not** imply `R`, and neither implies `B`).
-> **Header shorthand:** `CSRF` = `X-CSRF-Token` + allowed `Origin` (`require_csrf`). `K` = single `Idempotency-Key` header (1–128 chars, or legacy body `idempotency_key` on mutations; header-only on outcome recovery).
+> **Header shorthand:** `CSRF` = `X-CSRF-Token` + `Origin` allowlist check when `Origin` is present (`require_csrf`; missing `Origin` is permitted for compatible non-browser clients and never bypasses auth, CSRF, or permissions). `K` = single `Idempotency-Key` header (1–128 chars, or legacy body `idempotency_key` on mutations; header-only on outcome recovery).
 > **Revision column:** “Optional, nullable” applies to receipts and adjustments. “Required, non-null” applies to physical counts.
 
 ### 2.1 Inventory Router (`backend/app/api/inventory.py` — **28 endpoints**, prefix `/api/v1/inventory`)
@@ -1015,7 +1015,7 @@ Source files: `backend/app/services/errors.py`, `backend/app/api/deps.py`, `back
 | `VALIDATION_ERROR` | `422` | Service validation error OR FastAPI/Pydantic schema error (incl. W18 bounds, bad headers, naive timestamps, bad sort/filter) | String `"quantity supports at most 3 decimal places."` **OR** FastAPI validation array (see 7.2) | Map `loc` paths on array shape; show message on string shape | **Yes** (fix input) |
 | `PERMISSION_DENIED` | `403` | Caller lacks required permission (e.g. missing `inventory.read`, `inventory.manage`, or `inventory.browse`) | `"Insufficient permissions."` | Show access-denied state; hide controls proactively via `/auth/me` | **Yes** (role change by admin) |
 | `CSRF_INVALID` | `403` | Missing or mismatched `X-CSRF-Token` | `"Missing CSRF token."` / `"Invalid CSRF token."` | Call `GET /api/v1/auth/csrf` once and let user retry deliberately | Refetch CSRF token *(do not blind-replay uncertain mutations)* |
-| `ORIGIN_REJECTED` | `403` | `Origin` header empty, `"null"`, or not in `ALLOWED_ORIGINS` | `"Origin not allowed."` | Treat as deployment/hostname config error (check `localhost` vs `127.0.0.1`) | Config fix |
+| `ORIGIN_REJECTED` | `403` | `Origin` header **present** and empty, `"null"`, or not in `effective_allowed_origins` *(missing `Origin` passes through to auth/CSRF/permission checks)* | `"Origin not allowed."` | Treat as deployment/hostname config error (check `localhost` vs `127.0.0.1`) | Config fix |
 
 **No fake duplicate-identifier field metadata:** `DUPLICATE_IDENTIFIER` returns only `{"detail": "...", "code": "DUPLICATE_IDENTIFIER"}`. The backend intentionally omits constraint names and structured field keys. Do not parse `detail` text as an authoritative API contract for field mapping.
 
@@ -1234,7 +1234,7 @@ makerspace.inventory.recovery.v2.env-<hexEnvironment>.api-<hexApi>.actor-<hexAct
 - **Encoding:** Deterministic lowercase UTF-8 hexadecimal encoding of the environment ID, normalized API base URL, actor UUID, and target UUID.
 - **Environment variable:** `NEXT_PUBLIC_RECOVERY_ENVIRONMENT_ID` (initial approved integration dataset identity: **`makerspace-v2-local-integration`**).
 - **Dataset identity lifecycle:** Keep the identity stable across normal server restarts and non-destructive migrations. Assign a **new unique dataset identity** whenever replacing or destructively resetting the database so unresolved recovery handles are never inherited into a different dataset.
-- **v1 preservation:** Existing v1 recovery records remain preserved untouched without automatic deletion, migration, or reassignment.
+- **v1 preservation (F8 — jointly accepted fail-closed MVP policy):** Existing v1 recovery records remain preserved untouched without automatic deletion, migration, or reassignment. Actor-wide blocking when legacy v1 records exist is retained fail-closed for MVP; live frontend UI acceptance remains pending.
 - **Strict 5-field semantic recovery handle:** Persist **only** `{ actor_id, operation, target_type, target_id, idempotency_key }` **before** dispatching any of the 5 mutations. Namespace metadata lives solely in the storage key and does **not** expand the backend W11 recovery payload. **Never** persist request/response payloads, notes, credentials, cookies, or CSRF tokens in recovery storage.
 - **Session & permission gate first:** After reload or navigation, **restore session (`GET /api/v1/auth/me`), confirm `actor_id` matches the authenticated user, and verify both `inventory.read` and `inventory.manage`** before surfacing handles or calling `GET /api/v1/inventory/operations/{operation}/outcome`. Never display, query, or clear another actor's handle.
 - **Fail closed on storage or lookup failure:** If recovery storage read/write fails **or** outcome lookup fails (network error, `5xx`, `403`, `409` target mismatch), **block conflicting submissions** on that target/operation until resolved.
@@ -1267,7 +1267,9 @@ Source files: `backend/app/api/deps.py`, `backend/app/core/permissions.py`, `bac
 
 - **Authentication:** Opaque HttpOnly session cookie (`ms_session` in development/test; `ms_integration_session` in the isolated local integration environment; `__Host-ms_session` in production with `Secure=true`). Idle timeout `60 min` (sliding update every `5 min` throttle); absolute max `24 hr`.
 - **CSRF token:** Acquired from `POST /api/v1/auth/login` response (`csrf_token`) and restored after reload via `GET /api/v1/auth/csrf` (stable session-bound synchronizer token). Send in **`X-CSRF-Token`** on every `POST`, `PATCH`, `PUT`, `DELETE` (except `login`). Never store session or CSRF tokens in `localStorage`.
-- **Origin & CORS (`backend/app/application.py:101-113`):** `CORSMiddleware` uses `allow_credentials=True`, explicit `ALLOWED_ORIGINS` (never `*`; production requires `https://`), `allow_methods=["GET","POST","PUT","PATCH","DELETE","OPTIONS"]`, and `allow_headers=["Content-Type","X-CSRF-Token","X-Correlation-ID","Idempotency-Key"]`. Every fetch must include **`credentials: "include"`**.
+- **Origin & CORS (`backend/app/application.py:101-113`, `backend/app/api/deps.py:35-46, 99-112`):** `CORSMiddleware` uses `allow_credentials=True`, explicit `ALLOWED_ORIGINS` (never `*`; production requires `https://`), `allow_methods=["GET","POST","PUT","PATCH","DELETE","OPTIONS"]`, and `allow_headers=["Content-Type","X-CSRF-Token","X-Correlation-ID","Idempotency-Key"]`. Every fetch must include **`credentials: "include"`**.
+  - **F9 — Do NOT send an authored `Cache-Control` request header:** In Starlette `1.11.2`, `SAFELISTED_HEADERS` is `["Accept", "Accept-Language", "Content-Language", "Content-Type"]`, and `Cache-Control` is **not** in `allow_headers`. Sending an authored `Cache-Control` request header (e.g., on cross-origin W11 `GET /operations/{operation}/outcome`) triggers a CORS preflight that FastAPI/Starlette rejects with `400 Disallowed CORS headers`. **Proposed frontend-only resolution (supported by backend source and offline preflight probe; NOT yet implemented by Saketh):** remove the authored `Cache-Control` request header while keeping `fetch` option `cache: "no-store"`, `credentials: "include"`, a single `Idempotency-Key` header, backend response `Cache-Control: no-store`, and no application/service-worker caching. Real-browser (Chromium + WebKit) acceptance remains pending.
+  - **F10 — Exact `Origin` header enforcement:** On Origin-protected routes (`POST /auth/login`, `GET /auth/csrf`, and `require_csrf`), `validate_origin_header()` inspects `Origin` **only when present** (`origin is not None`): empty, `"null"`, or non-allowlisted values return `403` (`ORIGIN_REJECTED` under `/api/v1/inventory*`, plain FastAPI `{"detail": "Origin not allowed."}` elsewhere). Missing `Origin` is permitted for compatible non-browser clients but **never** bypasses authentication, CSRF (`X-CSRF-Token`), or RBAC permissions. Browsers automatically attach `Origin` on cross-origin and state-changing requests.
 - **Hostname alignment:** Frontend and backend **must** share hostname (`http://localhost:3000` ↔ `http://localhost:8000/api/v1`, or `http://127.0.0.1:3000` ↔ `http://127.0.0.1:8000/api/v1`). Do not mix `localhost` and `127.0.0.1`.
 - **Flat, role-independent RBAC:** Backend always enforces live PostgreSQL permissions independently of role names. Frontend visibility gating via `/api/v1/auth/me` is UX only — never a security boundary.
 - **Coordinated session recovery (avoid blanket `401` redirects):** On `401`, coordinate a single-flight session check (`GET /api/v1/auth/me`) rather than blindly redirecting on every failed call. Preserve unresolved W11 recovery handles (partitioned by `actor_id`), pause overlapping mutations while auth settles, avoid clearing pending handles or triggering redirect loops, and remember that a `401` on an interrupted mutation does not by itself prove non-commit if expiry raced with dispatch.
@@ -1448,7 +1450,7 @@ Passwords are generated locally in private `actors.env` (never committed or shar
 **Portable Fixture Package Status (Phase 4.8.3N.2A.3 — Independent Offline & Windows Live Acceptance Passed; macOS Unverified):**
 - **Repository-owned portable package (`inventory-fixtures-v1`, HTTP-only, unchanged from independently accepted revision):**
   1. `infrastructure/fixtures/inventory_fixture_manifest_v1.json` contains the pinned approved business manifest (71,260 bytes, SHA-256 `95d1ae46723bd1e3e560c0bbe7035cec66579dcd8244ba0e3618d7cde59f8645`). The approved entities, operation order, deterministic keys and business outcomes are preserved.
-  2. `backend/app/cli/inventory_fixtures.py` (SHA-256 `5c347d14b22a6a624aa411c2d777b0d1b68a407f3f7295e59d9b789abe579744`) supplies the source-supported `plan`, `run`, `recover`, and `verify` commands. Journal v2 verifies manifest-bound handles, alias provenance and original results. The local same-account dataset lock is independent of the journal filename. Use a single operator and exclude independent writers.
+  2. `backend/app/cli/inventory_fixtures.py` (Git LF blob `8bc08d2f41bd2be328225fefb78aa03e30a6fc4d`: `75,651` bytes, SHA-256 `5589b88b4a61a5a18959c4e3888876963c14ff13b12d88dbe827842b4a9074cc`; Windows CRLF working-tree checkout: `77,531` bytes, SHA-256 `5c347d14b22a6a624aa411c2d777b0d1b68a407f3f7295e59d9b789abe579744` — `1,880` CRLFs, identical LF content) supplies the source-supported `plan`, `run`, `recover`, and `verify` commands. Journal v2 verifies manifest-bound handles, alias provenance and original results. The local same-account dataset lock is independent of the journal filename. Use a single operator and exclude independent writers.
   3. `tests/backend/test_inventory_fixture_runner.py` (SHA-256 `a7cc2c4bfae4f110210765a948d11dc9a33a5be8975de797257cb0de524198e6`) passed independent offline reacceptance (N.2A.1B: `96` passed, `1` native Windows hardlink test skipped, `0` failed; independent probes `87/88` + `1` nonblocking P3 journal metadata observation).
   4. `infrastructure/fixtures/README.md` (SHA-256 `3d75c136fe03a09accd81157e2f08ba5cac995843f3613fbfbf6c7a23171d880`) documents the private directory, Windows ACL prerequisites, durability limits and CLI commands. macOS instructions are source-supported but **not yet runtime-verified**.
 
@@ -1567,7 +1569,7 @@ This draft can be circulated for joint review while the gates above remain open.
 
 # Part II — Preserved Earlier-Phase Platform API Reference (114 Total Endpoints)
 
-> **CSRF Rule:** Every `POST`, `PATCH`, `PUT`, and `DELETE` endpoint **except** `POST /api/v1/auth/login` requires `X-CSRF-Token` and an allowed `Origin` header (`require_csrf`).
+> **CSRF & Origin Rule:** Every `POST`, `PATCH`, `PUT`, and `DELETE` endpoint **except** `POST /api/v1/auth/login` requires `X-CSRF-Token` (`require_csrf`). Whenever an `Origin` header is present on an Origin-protected request (`login`, `csrf`, or `require_csrf`), it must match `effective_allowed_origins`; missing `Origin` is permitted for compatible non-browser clients and never bypasses authentication, CSRF, or permissions.
 > For **Inventory & Categories (28 endpoints)**, **see Part I, Section 2.1** (authoritative and standalone).
 
 ## II.1 Complete Non-Inventory Endpoint Summary (**86 endpoints**)
@@ -1581,10 +1583,10 @@ This draft can be circulated for joint review while the gates above remain open.
 ### Auth (`backend/app/api/auth.py` — 4)
 | Method | Path | Auth / Permission | CSRF | Request | Response |
 | --- | --- | --- | --- | --- | --- |
-| `POST` | `/api/v1/auth/login` | Public (rate-limited) | Origin check | `LoginRequest {email, password}` | `200 LoginResponse {user, csrf_token, idle_expires_at, absolute_expires_at}` + sets `HttpOnly` cookie |
+| `POST` | `/api/v1/auth/login` | Public (rate-limited) | Origin check *(when present)* | `LoginRequest {email, password}` | `200 LoginResponse {user, csrf_token, idle_expires_at, absolute_expires_at}` + sets `HttpOnly` cookie |
 | `POST` | `/api/v1/auth/logout` | Session | **Yes** | — | `200 LogoutResponse {detail}` + clears cookie |
 | `GET` | `/api/v1/auth/me` | Session | No | — | `200 MeResponse {user, roles, permissions, idle_expires_at, absolute_expires_at}` |
-| `GET` | `/api/v1/auth/csrf` | Session + Origin | No | — | `200 CsrfTokenResponse {csrf_token}` (stable session-bound token) |
+| `GET` | `/api/v1/auth/csrf` | Session + Origin *(when present)* | No | — | `200 CsrfTokenResponse {csrf_token}` (stable session-bound token) |
 
 ### Users & RBAC (`users.py` 8 + `roles.py` 2 = 10)
 | Method | Path | Permission | CSRF | Query / Request | Response |
